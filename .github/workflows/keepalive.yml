@@ -1,7 +1,7 @@
 # Keep-alive ping for the free-tier services.
 #
 # Why this exists: Supabase pauses free projects, and free Redis databases are
-# archived, after a period without activity. Once a day this workflow calls
+# archived, after a period without activity. Every six hours this workflow calls
 # GET /api/keepalive on the deployed API, which runs a real database read
 # of one table row, a real Redis write (a key with an expiry) and a real request to
 # Supabase Auth. As a side effect it also wakes the API on Render's free tier.
@@ -31,7 +31,7 @@ name: Keep services awake
 
 on:
   schedule:
-    - cron: "17 5 * * *"
+    - cron: "17 5,11,17,23 * * *"
   workflow_dispatch:
 
 permissions: {}

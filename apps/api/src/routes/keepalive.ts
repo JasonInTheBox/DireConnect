@@ -5,7 +5,7 @@ import { prisma } from "@direconnect/db";
 /**
  * GET /api/keepalive
  *
- * Called daily by .github/workflows/keepalive.yml so that the free Supabase
+ * Called every six hours by .github/workflows/keepalive.yml so the free Supabase
  * project (database and Auth) and the free Redis database see real activity and
  * are not paused or archived for inactivity.
  *
