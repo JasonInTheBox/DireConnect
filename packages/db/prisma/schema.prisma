@@ -152,6 +152,8 @@ model MessageLog {
   @@index([businessId])
   @@index([campaignId])
   @@index([customerId])
+  @@index([channel, status, updatedAt])
+  @@index([recipient])
 }
 
 enum MessageStatus {

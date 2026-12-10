@@ -32,7 +32,7 @@ services:
         sync: false
       - key: KEEPALIVE_TOKEN
         sync: false
-      # Worker settings (see docs/DEPLOYMENT.md, Resend email setup).
+      # Worker settings (see DEPLOYMENT.md, Resend email setup).
       - key: APP_URL
         sync: false
       - key: MESSAGE_MODE
