@@ -713,11 +713,12 @@ test.describe("campaign wizard: ambiguous and repeated sends", () => {
     await expect(panel).toContainText("Your draft is saved");
     await expect(page).toHaveURL(/\/campaigns\/new$/);
 
-    // The wizard checked the list before reporting the failure.
-    const listReads = state.requests.filter(
-      (request) => request.method === "GET" && request.path === "/api/businesses/b1/campaigns",
+    // The wizard checked the campaign before reporting the failure.
+    const campaignReads = state.requests.filter(
+      (request) =>
+        request.method === "GET" && request.path === "/api/businesses/b1/campaigns/n-2000",
     );
-    expect(listReads.length).toBeGreaterThan(0);
+    expect(campaignReads.length).toBeGreaterThan(0);
   });
 
   test("says so, without claiming the draft is saved, when it cannot confirm what happened", async ({
@@ -729,13 +730,13 @@ test.describe("campaign wizard: ambiguous and repeated sends", () => {
     await page.route("**/api/businesses/b1/campaigns/n-2000/queue", (route) =>
       route.request().method() === "POST" ? route.abort() : route.fallback(),
     );
-    await page.route("**/api/businesses/b1/campaigns", (route) =>
+    await page.route("**/api/businesses/b1/campaigns/n-2000", (route) =>
       route.request().method() === "GET"
         ? route.fulfill({
             status: 500,
             headers: cors,
             contentType: "application/json",
-            body: JSON.stringify({ error: "Could not load campaigns." }),
+            body: JSON.stringify({ error: "Could not load campaign." }),
           })
         : route.fallback(),
     );

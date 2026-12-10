@@ -2,13 +2,18 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
+import { useState } from "react";
 import { useCampaign } from "@/components/campaigns/detail/campaign-context";
 import { RefreshBar } from "@/components/campaigns/detail/refresh-bar";
 import { DeliveryPanel } from "@/components/dashboard/delivery-panel";
-import { buttonClasses } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Button, buttonClasses } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Panel, PanelRow } from "@/components/ui/panel";
 import { ListSkeleton } from "@/components/ui/skeleton";
 import { EmptyState, ErrorState } from "@/components/ui/state";
+import { useToast } from "@/components/ui/toast";
+import { apiFetch } from "@/lib/apiClient";
 import {
   detailHref,
   failureHeadline,
@@ -18,6 +23,7 @@ import {
   resultsNotes,
 } from "@/lib/campaignDetail";
 import { skippedReasons } from "@/lib/campaignDisplay";
+import { pluralize } from "@/lib/format";
 import type { CampaignAnalyticsResponse } from "@/lib/types";
 import { useApi } from "@/lib/useApi";
 import { AUTO_REFRESH_MS, shouldAutoRefresh, useAutoRefresh } from "@/lib/useAutoRefresh";
@@ -25,6 +31,8 @@ import { useManualRefresh, useReloadFailed } from "@/lib/useRefreshState";
 
 export default function CampaignResultsPage() {
   const { businessId, campaignId } = useParams<{ businessId: string; campaignId: string }>();
+  const toast = useToast();
+  const [retrying, setRetrying] = useState(false);
   const { campaign, refetch: refetchCampaign, refreshing: campaignRefreshing } = useCampaign();
   const isDraft = campaign.status === "DRAFT";
   // A draft has nothing to report, so do not ask.
@@ -97,11 +105,27 @@ export default function CampaignResultsPage() {
   const { summary } = data;
   const skipped = skippedReasons(summary.skippedByReason);
   const failures = failureReasons(summary.failedByReason);
+  const partiallySent = campaign.status === "FAILED" && summary.sentCount > 0;
+  const canRetryFailed =
+    campaign.status === "FAILED" &&
+    campaign.channel === "EMAIL" &&
+    summary.failedDeliveryCount > 0;
   const headline = campaign.status === "FAILED" ? failureHeadline(summary.failedByReason) : null;
 
   return (
     <div className="space-y-4">
-      <div className="max-w-prose space-y-1">
+      <div className="max-w-prose space-y-2">
+        {partiallySent ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge tone="warning" icon="alert">
+              Partially sent
+            </Badge>
+            <span className="text-sm text-ink">
+              {pluralize(summary.sentCount, "email")} delivered,{" "}
+              {pluralize(summary.failedDeliveryCount, "delivery")} failed.
+            </span>
+          </div>
+        ) : null}
         {headline ? <p className="text-sm font-medium text-ink">{headline}</p> : null}
         {resultsNotes(campaign).map((note) => (
           <p key={note} className="text-sm text-muted">
@@ -113,7 +137,14 @@ export default function CampaignResultsPage() {
         ) : null}
       </div>
 
-      <RefreshBar refreshing={manual} failed={reloadFailed} earlier="numbers" onRefresh={refreshByUser} />
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <RefreshBar refreshing={manual} failed={reloadFailed} earlier="numbers" onRefresh={refreshByUser} />
+        {canRetryFailed ? (
+          <Button variant="primary" onClick={() => setRetrying(true)}>
+            Retry failed ({summary.failedDeliveryCount})
+          </Button>
+        ) : null}
+      </div>
 
       <DeliveryPanel
         messages={{
@@ -159,6 +190,22 @@ export default function CampaignResultsPage() {
           )}
         </Panel>
       </div>
+
+      <ConfirmDialog
+        open={retrying}
+        onClose={() => setRetrying(false)}
+        title={`Retry ${pluralize(summary.failedDeliveryCount, "failed delivery")}?`}
+        description="Only recipients whose previous delivery failed will be retried. Already-delivered recipients will not be emailed again."
+        confirmLabel={`Retry ${summary.failedDeliveryCount}`}
+        onConfirm={async () => {
+          const result = await apiFetch<{ retryCount: number }>(
+            `/api/businesses/${businessId}/campaigns/${campaignId}/retry-failed`,
+            { method: "POST" },
+          );
+          toast.success(`Retrying ${pluralize(result.retryCount, "failed recipient")}`);
+          refresh();
+        }}
+      />
     </div>
   );
 }

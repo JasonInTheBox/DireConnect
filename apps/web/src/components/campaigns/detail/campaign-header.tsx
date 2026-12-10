@@ -4,10 +4,12 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { useCampaign } from "@/components/campaigns/detail/campaign-context";
+import { EmailPreview } from "@/components/campaigns/email-preview";
 import { CampaignStatusBadge } from "@/components/campaigns/status-badge";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonClasses } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Dialog } from "@/components/ui/dialog";
 import { Icon } from "@/components/ui/icons";
 import { PageHeader } from "@/components/ui/page-header";
 import { useToast } from "@/components/ui/toast";
@@ -30,8 +32,34 @@ export function CampaignHeader({
   const toast = useToast();
   const { refetch } = useCampaign();
   const [deleting, setDeleting] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const [duplicating, setDuplicating] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
   const actions = headerActionsFor(campaign);
   const listHref = `/businesses/${businessId}/campaigns`;
+  const isLongMessage = campaign.message.length > 160 || campaign.message.includes("\n");
+  const canDuplicate = campaign.channel === "EMAIL";
+  const canCancel = campaign.status === "QUEUED";
+
+  async function handleDuplicate() {
+    if (duplicating) {
+      return;
+    }
+    setDuplicating(true);
+    try {
+      const copy = await apiFetch<Campaign>(
+        `/api/businesses/${businessId}/campaigns/${campaign.id}/duplicate`,
+        { method: "POST" },
+      );
+      toast.success("Campaign duplicated");
+      router.push(`/businesses/${businessId}/campaigns/${copy.id}/edit`);
+    } catch {
+      toast.error("Could not duplicate the campaign. Try again.");
+    } finally {
+      setDuplicating(false);
+    }
+  }
 
   return (
     <>
@@ -44,7 +72,7 @@ export function CampaignHeader({
         ]}
         title={campaign.title}
         actions={
-          actions.send || actions.edit || actions.remove ? (
+          actions.send || actions.edit || actions.remove || canDuplicate || canCancel ? (
             <>
               {actions.send ? (
                 <Link
@@ -63,6 +91,17 @@ export function CampaignHeader({
                   <Icon name="edit" />
                   Edit
                 </Link>
+              ) : null}
+              {canCancel ? (
+                <Button variant="secondary" onClick={() => setCancelling(true)}>
+                  Cancel send
+                </Button>
+              ) : null}
+              {canDuplicate ? (
+                <Button variant="secondary" onClick={handleDuplicate} loading={duplicating}>
+                  <Icon name="plus" />
+                  Duplicate
+                </Button>
               ) : null}
               {actions.remove ? (
                 <Button variant="secondary" onClick={() => setDeleting(true)}>
@@ -84,10 +123,46 @@ export function CampaignHeader({
             <span className="text-muted">SMS sending is paused</span>
           ) : null}
         </div>
-        <p className="line-clamp-3 max-w-prose whitespace-pre-wrap break-words text-sm text-muted">
-          {campaign.message}
-        </p>
+        <div className="space-y-2">
+          <p
+            className={`${expanded ? "" : "line-clamp-3 "}max-w-prose whitespace-pre-wrap break-words text-sm text-muted`}
+          >
+            {campaign.message}
+          </p>
+          <div className="flex flex-wrap items-center gap-4 text-[13px]">
+            {isLongMessage ? (
+              <button
+                type="button"
+                onClick={() => setExpanded((previous) => !previous)}
+                className="font-medium text-accent hover:underline"
+              >
+                {expanded ? "Show less" : "Show full message"}
+              </button>
+            ) : null}
+            {campaign.channel === "EMAIL" ? (
+              <button
+                type="button"
+                onClick={() => setPreviewOpen(true)}
+                className="font-medium text-accent hover:underline"
+              >
+                Preview email
+              </button>
+            ) : null}
+          </div>
+        </div>
       </section>
+
+      <Dialog
+        open={previewOpen}
+        onClose={() => setPreviewOpen(false)}
+        title="Email preview"
+      >
+        <EmailPreview
+          businessName={businessName}
+          subject={campaign.title}
+          message={campaign.message}
+        />
+      </Dialog>
 
       <ConfirmDialog
         open={deleting}
@@ -107,6 +182,21 @@ export function CampaignHeader({
           }
           toast.success("Campaign deleted");
           router.push(listHref);
+        }}
+      />
+
+      <ConfirmDialog
+        open={cancelling}
+        onClose={() => setCancelling(false)}
+        title="Cancel scheduled send?"
+        description="This moves the campaign back to Draft so you can edit, reschedule, or delete it."
+        confirmLabel="Cancel send"
+        onConfirm={async () => {
+          await apiFetch(`/api/businesses/${businessId}/campaigns/${campaign.id}/cancel`, {
+            method: "POST",
+          });
+          toast.success("Campaign moved back to Draft");
+          refetch();
         }}
       />
     </>

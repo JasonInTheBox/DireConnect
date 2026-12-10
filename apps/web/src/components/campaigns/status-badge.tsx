@@ -10,10 +10,20 @@ import type { CampaignStatus } from "@/lib/types";
 export function CampaignStatusBadge({
   status,
   sendAt,
+  partiallySent = false,
 }: {
   status: CampaignStatus;
   sendAt?: string | null;
+  partiallySent?: boolean;
 }) {
+  if (status === "FAILED" && partiallySent) {
+    return (
+      <Badge tone="warning" icon="alert">
+        Partially sent
+      </Badge>
+    );
+  }
+
   const meta = displayStatusMeta(displayStatusOf({ status, sendAt }));
 
   return (

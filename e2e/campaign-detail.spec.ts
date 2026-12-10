@@ -391,7 +391,7 @@ test.describe("campaign detail: Audience and Results", () => {
       analytics: { "k-3": { eligibleCount: 3, pendingCount: 3 } },
     });
     let lists = 0;
-    await page.route("**/api/businesses/b1/campaigns", async (route) => {
+    await page.route("**/api/businesses/b1/campaigns/k-3", async (route) => {
       lists += 1;
       if (lists === 2) {
         await route.fulfill({
@@ -683,7 +683,7 @@ test.describe("campaign detail: auto-refresh and failed campaigns", () => {
       }
       return route.fallback();
     });
-    await page.route("**/api/businesses/b1/campaigns", async (route) => {
+    await page.route("**/api/businesses/b1/campaigns/k-3", async (route) => {
       if (route.request().method() !== "GET") {
         return route.fallback();
       }
@@ -796,7 +796,7 @@ test.describe("campaign detail: auto-refresh and failed campaigns", () => {
   test("a successful retry after a failed first load never mounts the refresh notice", async ({ page }) => {
     await mockApi(page, { businesses: [bakery], campaigns: { b1: [queued] } });
     let lists = 0;
-    await page.route("**/api/businesses/b1/campaigns", async (route) => {
+    await page.route("**/api/businesses/b1/campaigns/k-3", async (route) => {
       if (route.request().method() !== "GET") {
         return route.fallback();
       }

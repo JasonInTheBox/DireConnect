@@ -11,9 +11,11 @@ import { StepReview } from "./step-review";
 import { WizardStepper } from "./stepper";
 import { useSession } from "@/components/shell/session-provider";
 import { Button, buttonClasses } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { FormError } from "@/components/ui/state";
 import { useToast } from "@/components/ui/toast";
 import { ApiError, apiFetch, fieldErrorsFromApiError } from "@/lib/apiClient";
+import { supabase } from "@/lib/supabase";
 import {
   campaignPayload,
   canSaveDraft,
@@ -59,6 +61,8 @@ export function CampaignWizard({
   const listHref = `/businesses/${businessId}/campaigns`;
 
   const [values, setValues] = useState<WizardValues>(() => wizardValues(campaign));
+  const [savedSnapshot, setSavedSnapshot] = useState<WizardValues>(() => wizardValues(campaign));
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [stepIndex, setStepIndex] = useState(() =>
@@ -75,6 +79,7 @@ export function CampaignWizard({
   const session = useSession();
   const [confirming, setConfirming] = useState(false);
   const [sending, setSending] = useState(false);
+  const [sendingTest, setSendingTest] = useState(false);
   const [sendError, setSendError] = useState<SendFailure | null>(null);
   // Latched after a successful queue so nothing can act on the draft while navigation completes.
   const [sent, setSent] = useState(false);
@@ -83,6 +88,24 @@ export function CampaignWizard({
 
   const step = WIZARD_STEPS[stepIndex].id;
   const isReview = step === "review";
+  const hasUnsavedChanges =
+    !sent &&
+    (values.title !== savedSnapshot.title ||
+      values.message !== savedSnapshot.message ||
+      values.timing !== savedSnapshot.timing ||
+      values.scheduledAt !== savedSnapshot.scheduledAt);
+
+  useEffect(() => {
+    if (!hasUnsavedChanges) {
+      return;
+    }
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [hasUnsavedChanges]);
 
   const dashboard = useApi<DashboardResponse>(`/api/businesses/${businessId}/dashboard`);
   const preview = useApi<CampaignPreviewResponse>(
@@ -149,6 +172,7 @@ export function CampaignWizard({
       body: campaignPayload(values),
     });
     setDraftId(saved.id);
+    setSavedSnapshot(values);
     return saved.id;
   }
 
@@ -228,6 +252,15 @@ export function CampaignWizard({
     if (inFlight.current || sentRef.current || !canSaveDraft(values)) {
       return;
     }
+    if (isReview && values.timing === "schedule") {
+      const reviewErrors = validateStep("review", values);
+      if (Object.keys(reviewErrors).length > 0) {
+        setErrors(reviewErrors);
+        focusFirstInvalid(formRef.current);
+        return;
+      }
+      setErrors({});
+    }
     inFlight.current = true;
     setBusy("draft");
     setFormError(null);
@@ -240,6 +273,27 @@ export function CampaignWizard({
     } finally {
       inFlight.current = false;
       setBusy(null);
+    }
+  }
+
+  async function handleSendTest() {
+    if (!draftId || sendingTest || inFlight.current || sentRef.current) {
+      return;
+    }
+    setSendingTest(true);
+    setFormError(null);
+    try {
+      const response = await apiFetch<{ recipient: string }>(
+        `/api/businesses/${businessId}/campaigns/${draftId}/test-send`,
+        { method: "POST" },
+      );
+      toast.success(`Test email queued to ${response.recipient}`);
+    } catch (error) {
+      setFormError(
+        error instanceof ApiError ? error.message : "Could not send a test email. Try again.",
+      );
+    } finally {
+      setSendingTest(false);
     }
   }
 
@@ -259,18 +313,19 @@ export function CampaignWizard({
    */
   async function resolveAmbiguousFailure(id: string, message: string) {
     try {
-      const campaigns = await apiFetch<Campaign[]>(`/api/businesses/${businessId}/campaigns`);
-      const current = campaigns.find((item) => item.id === id);
-      if (current && current.status !== "DRAFT") {
+      const current = await apiFetch<Campaign>(`/api/businesses/${businessId}/campaigns/${id}`);
+      if (current.status !== "DRAFT") {
         completeSend(id);
         return;
       }
       setConfirming(false);
-      setSendError(
-        current ? { message, draftSaved: true } : { message: CAMPAIGN_GONE, draftSaved: false },
-      );
-    } catch {
+      setSendError({ message, draftSaved: true });
+    } catch (error) {
       setConfirming(false);
+      if (error instanceof ApiError && error.status === 404) {
+        setSendError({ message: CAMPAIGN_GONE, draftSaved: false });
+        return;
+      }
       setSendError({ message: COULD_NOT_CONFIRM, draftSaved: false });
     }
   }
@@ -392,8 +447,14 @@ export function CampaignWizard({
               sendErrorRef={sendErrorRef}
               onRecheck={() => {
                 setSendError(null);
+                if (!session.emailConfirmed) {
+                  void supabase.auth.refreshSession().catch(() => undefined);
+                }
                 preview.refetch();
               }}
+              testEmail={draftId ? session.email : null}
+              sendingTest={sendingTest}
+              onSendTest={handleSendTest}
             />
           )}
         </section>
@@ -406,7 +467,20 @@ export function CampaignWizard({
               Back
             </Button>
           ) : (
-            <Link href={listHref} className={buttonClasses({ variant: "ghost" })}>
+            <Link
+              href={listHref}
+              className={buttonClasses({ variant: "ghost" })}
+              onClick={(event) => {
+                if (busy !== null || sent) {
+                  event.preventDefault();
+                  return;
+                }
+                if (hasUnsavedChanges) {
+                  event.preventDefault();
+                  setConfirmDiscard(true);
+                }
+              }}
+            >
               Cancel
             </Link>
           )}
@@ -458,6 +532,17 @@ export function CampaignWizard({
           timing: values.timing,
           scheduledLabel: scheduledIso ? formatDateTime(scheduledIso) : "",
         })}
+      />
+      <ConfirmDialog
+        open={confirmDiscard}
+        onClose={() => setConfirmDiscard(false)}
+        title="Discard unsaved changes?"
+        description="Your edits to this campaign haven’t been saved yet. Leaving now will discard them."
+        confirmLabel="Discard changes"
+        onConfirm={async () => {
+          setConfirmDiscard(false);
+          router.push(listHref);
+        }}
       />
     </div>
   );

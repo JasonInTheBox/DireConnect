@@ -2,23 +2,35 @@
 
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { CampaignTable } from "@/components/campaigns/campaign-table";
 import { useBusinesses } from "@/components/shell/businesses-provider";
-import { buttonClasses } from "@/components/ui/button";
+import { Button, buttonClasses } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Icon } from "@/components/ui/icons";
 import { PageContainer, PageHeader } from "@/components/ui/page-header";
 import { Pagination } from "@/components/ui/pagination";
+import { Select } from "@/components/ui/select";
 import { ListSkeleton } from "@/components/ui/skeleton";
-import { EmptyState, ErrorState } from "@/components/ui/state";
+import { EmptyState, ErrorState, RefreshErrorBanner } from "@/components/ui/state";
 import { useToast } from "@/components/ui/toast";
 import { apiFetch } from "@/lib/apiClient";
 import { CAMPAIGNS_PAGE_SIZE } from "@/lib/campaignDisplay";
 import { paginate } from "@/lib/customers";
+import { pluralize } from "@/lib/format";
 import type { Campaign } from "@/lib/types";
 import { useApi } from "@/lib/useApi";
 import { useCampaignDeliveries } from "@/lib/useCampaignDeliveries";
+
+type StatusFilter = "all" | Campaign["status"];
+
+const STATUS_FILTER_OPTIONS: Array<{ value: StatusFilter; label: string }> = [
+  { value: "all", label: "All statuses" },
+  { value: "DRAFT", label: "Draft" },
+  { value: "QUEUED", label: "Queued / Scheduled" },
+  { value: "SENT", label: "Sent" },
+  { value: "FAILED", label: "Failed" },
+];
 
 export default function CampaignsPage() {
   const { businessId } = useParams<{ businessId: string }>();
@@ -29,6 +41,7 @@ export default function CampaignsPage() {
 function CampaignsView({ businessId }: { businessId: string }) {
   const router = useRouter();
   const toast = useToast();
+  const searchId = useId();
   const { businesses } = useBusinesses();
   const businessName = businesses.find((business) => business.id === businessId)?.name ?? "Business";
   const newHref = `/businesses/${businessId}/campaigns/new`;
@@ -36,12 +49,37 @@ function CampaignsView({ businessId }: { businessId: string }) {
     `/api/businesses/${businessId}/campaigns`,
   );
 
+  const [query, setQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [page, setPage] = useState(1);
   const [deleting, setDeleting] = useState<Campaign | null>(null);
 
   const campaigns = data ?? [];
-  const visible = paginate(campaigns, page, CAMPAIGNS_PAGE_SIZE);
+  const trimmedQuery = query.trim().toLowerCase();
+  const filtered = campaigns.filter((campaign) => {
+    if (statusFilter !== "all" && campaign.status !== statusFilter) {
+      return false;
+    }
+    if (!trimmedQuery) {
+      return true;
+    }
+    return (
+      campaign.title.toLowerCase().includes(trimmedQuery) ||
+      campaign.message.toLowerCase().includes(trimmedQuery)
+    );
+  });
+  const visible = paginate(filtered, page, CAMPAIGNS_PAGE_SIZE);
   const deliveries = useCampaignDeliveries(businessId, visible.items);
+  const hasFilters = trimmedQuery.length > 0 || statusFilter !== "all";
+  const countLabel = hasFilters
+    ? `Showing ${filtered.length} of ${pluralize(campaigns.length, "campaign")}`
+    : pluralize(campaigns.length, "campaign");
+
+  function clearFilters() {
+    setQuery("");
+    setStatusFilter("all");
+    setPage(1);
+  }
 
   return (
     <PageContainer>
@@ -61,6 +99,13 @@ function CampaignsView({ businessId }: { businessId: string }) {
         }
       />
 
+      {data !== null && error ? (
+        <RefreshErrorBanner
+          message="Couldn’t refresh campaigns. Showing the earlier list."
+          onRetry={refetch}
+        />
+      ) : null}
+
       {data === null && error === null ? (
         <ListSkeleton slow={slow} />
       ) : data === null && error ? (
@@ -78,23 +123,86 @@ function CampaignsView({ businessId }: { businessId: string }) {
         />
       ) : (
         <>
-          <CampaignTable
-            businessId={businessId}
-            campaigns={visible.items}
-            deliveries={deliveries}
-            onEdit={(campaign) =>
-              router.push(`/businesses/${businessId}/campaigns/${campaign.id}/edit`)
-            }
-            onDelete={setDeleting}
-          />
-          <Pagination
-            page={visible.page}
-            pageCount={visible.pageCount}
-            from={visible.from}
-            to={visible.to}
-            total={visible.total}
-            onPageChange={setPage}
-          />
+          <div className="mb-4 space-y-2">
+            <div className="flex flex-col gap-3 sm:flex-row">
+              <div className="relative flex-1">
+                <label htmlFor={searchId} className="sr-only">
+                  Search campaigns
+                </label>
+                <Icon
+                  name="search"
+                  className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted"
+                />
+                <input
+                  id={searchId}
+                  type="search"
+                  value={query}
+                  onChange={(event) => {
+                    setQuery(event.target.value);
+                    setPage(1);
+                  }}
+                  placeholder="Search by campaign name or message"
+                  className="block h-10 w-full rounded-control border border-line-strong bg-surface pl-9 pr-3 text-sm text-ink placeholder:text-muted"
+                />
+              </div>
+              <div className="sm:w-56">
+                <Select
+                  label="Filter by status"
+                  hideLabel
+                  value={statusFilter}
+                  onChange={(event) => {
+                    setStatusFilter(event.target.value as StatusFilter);
+                    setPage(1);
+                  }}
+                  options={STATUS_FILTER_OPTIONS}
+                />
+              </div>
+            </div>
+            <p aria-live="polite" className="text-[13px] text-muted">
+              {countLabel}
+            </p>
+          </div>
+
+          {filtered.length === 0 ? (
+            <EmptyState
+              icon="search"
+              title="No campaigns match your filters"
+              description="Try a different search term or status filter."
+              action={<Button onClick={clearFilters}>Clear filters</Button>}
+            />
+          ) : (
+            <>
+              <CampaignTable
+                businessId={businessId}
+                campaigns={visible.items}
+                deliveries={deliveries}
+                onEdit={(campaign) =>
+                  router.push(`/businesses/${businessId}/campaigns/${campaign.id}/edit`)
+                }
+                onDelete={setDeleting}
+                onDuplicate={async (campaign) => {
+                  try {
+                    const copy = await apiFetch<Campaign>(
+                      `/api/businesses/${businessId}/campaigns/${campaign.id}/duplicate`,
+                      { method: "POST" },
+                    );
+                    toast.success("Campaign duplicated");
+                    router.push(`/businesses/${businessId}/campaigns/${copy.id}/edit`);
+                  } catch {
+                    toast.error("Could not duplicate the campaign. Try again.");
+                  }
+                }}
+              />
+              <Pagination
+                page={visible.page}
+                pageCount={visible.pageCount}
+                from={visible.from}
+                to={visible.to}
+                total={visible.total}
+                onPageChange={setPage}
+              />
+            </>
+          )}
         </>
       )}
 

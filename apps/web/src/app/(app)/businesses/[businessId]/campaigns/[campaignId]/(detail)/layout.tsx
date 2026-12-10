@@ -38,16 +38,16 @@ function CampaignDetailShell({
 }) {
   const { businesses } = useBusinesses();
   const businessName = businesses.find((business) => business.id === businessId)?.name ?? "Business";
-  // The API has no single-campaign endpoint, so read the list and find the campaign.
-  const { data, error, loading, slow, refetch } = useApi<Campaign[]>(`/api/businesses/${businessId}/campaigns`);
-  const campaign = data?.find((item) => item.id === campaignId) ?? null;
+  const { data: campaign, error, loading, slow, refetch } = useApi<Campaign>(
+    `/api/businesses/${businessId}/campaigns/${campaignId}`,
+  );
   // Stays true through an outage, so the notice is not unmounted and re-announced on every attempt.
   const reloadFailed = useReloadFailed(error !== null, loading);
 
   // Until the campaign loads there is no header to name the page.
   const placeholderTitle = <title>{pageTitle("Campaign")}</title>;
 
-  if (data === null && error === null) {
+  if (campaign === null && error === null) {
     return (
       <PageContainer>
         {placeholderTitle}
@@ -55,7 +55,7 @@ function CampaignDetailShell({
       </PageContainer>
     );
   }
-  if (data === null && error) {
+  if (campaign === null && error && error.status !== 404) {
     return (
       <PageContainer>
         {placeholderTitle}

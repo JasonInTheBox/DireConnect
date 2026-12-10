@@ -1,4 +1,5 @@
 import { apiUrl } from "./api";
+import { loginHrefWithNext } from "./navigation";
 import { supabase } from "./supabase";
 
 /** The Render free API can take about a minute to wake up, so wait well past that. */
@@ -24,7 +25,11 @@ type ApiFetchOptions = {
 
 function redirectToLogin() {
   if (typeof window !== "undefined") {
-    window.location.assign("/login");
+    const current =
+      window.location.pathname
+        ? `${window.location.pathname}${window.location.search ?? ""}`
+        : undefined;
+    window.location.assign(loginHrefWithNext(current));
   }
 }
 
@@ -83,6 +88,8 @@ export async function apiFetch<T = unknown>(
     });
 
     if (response.status === 401) {
+      // Clear the stale local session first so /login does not bounce the user back to /businesses.
+      await supabase.auth.signOut({ scope: "local" }).catch(() => undefined);
       redirectToLogin();
       throw new ApiError(401, "Your session has expired. Log in again.");
     }

@@ -29,3 +29,33 @@ export function isNavActive(pathname: string, href: string, exact = false): bool
   }
   return !exact && pathname.startsWith(`${href}/`);
 }
+
+const AUTH_PATHS = new Set(["/login", "/signup", "/forgot-password", "/reset-password"]);
+
+/**
+ * Validates a post-login redirect target. Only allows relative in-app paths (never protocol-relative
+ * `//...`, external URLs, or auth pages that would loop). Falls back to `/businesses`.
+ */
+export function safeNextPath(raw: string | null | undefined): string {
+  if (!raw) {
+    return "/businesses";
+  }
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith("/") || trimmed.startsWith("//") || trimmed.startsWith("/\\")) {
+    return "/businesses";
+  }
+  const pathOnly = trimmed.split(/[?#]/)[0];
+  if (pathOnly === "/" || AUTH_PATHS.has(pathOnly)) {
+    return "/businesses";
+  }
+  return trimmed;
+}
+
+/** Builds `/login?next=<path>` when `currentPath` is a valid deep link; otherwise `/login`. */
+export function loginHrefWithNext(currentPath: string | null | undefined): string {
+  const safe = safeNextPath(currentPath);
+  if (safe === "/businesses") {
+    return "/login";
+  }
+  return `/login?next=${encodeURIComponent(safe)}`;
+}

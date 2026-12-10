@@ -3,7 +3,7 @@
 import { useId } from "react";
 import { Icon } from "@/components/ui/icons";
 import { Select } from "@/components/ui/select";
-import type { ConsentFilter } from "@/lib/customers";
+import type { ConsentFilter, CustomerSort } from "@/lib/customers";
 
 const FILTER_OPTIONS: Array<{ value: ConsentFilter; label: string }> = [
   { value: "all", label: "All customers" },
@@ -11,17 +11,28 @@ const FILTER_OPTIONS: Array<{ value: ConsentFilter; label: string }> = [
   { value: "not-opted-in", label: "Not opted in" },
 ];
 
+const SORT_OPTIONS: Array<{ value: CustomerSort; label: string }> = [
+  { value: "newest", label: "Newest first" },
+  { value: "name-asc", label: "Name (A–Z)" },
+  { value: "name-desc", label: "Name (Z–A)" },
+  { value: "consent", label: "Opted in first" },
+];
+
 export function CustomersToolbar({
   query,
   onQueryChange,
   filter,
   onFilterChange,
+  sort = "newest",
+  onSortChange,
   countLabel,
 }: {
   query: string;
   onQueryChange: (query: string) => void;
   filter: ConsentFilter;
   onFilterChange: (filter: ConsentFilter) => void;
+  sort?: CustomerSort;
+  onSortChange?: (sort: CustomerSort) => void;
   countLabel: string;
 }) {
   const searchId = useId();
@@ -46,7 +57,7 @@ export function CustomersToolbar({
             className="block h-10 w-full rounded-control border border-line-strong bg-surface pl-9 pr-3 text-sm text-ink placeholder:text-muted"
           />
         </div>
-        <div className="sm:w-56">
+        <div className="sm:w-48">
           <Select
             label="Filter by consent"
             hideLabel
@@ -55,6 +66,17 @@ export function CustomersToolbar({
             options={FILTER_OPTIONS}
           />
         </div>
+        {onSortChange ? (
+          <div className="sm:w-44">
+            <Select
+              label="Sort customers"
+              hideLabel
+              value={sort}
+              onChange={(event) => onSortChange(event.target.value as CustomerSort)}
+              options={SORT_OPTIONS}
+            />
+          </div>
+        ) : null}
       </div>
       <p aria-live="polite" className="text-[13px] text-muted">
         {countLabel}

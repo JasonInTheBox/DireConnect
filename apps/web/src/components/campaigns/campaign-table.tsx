@@ -19,14 +19,11 @@ import type { Campaign } from "@/lib/types";
 type Handlers = {
   onEdit: (campaign: Campaign) => void;
   onDelete: (campaign: Campaign) => void;
+  onDuplicate?: (campaign: Campaign) => void;
 };
 
-function RowActions({ campaign, onEdit, onDelete }: { campaign: Campaign } & Handlers) {
+function RowActions({ campaign, onEdit, onDelete, onDuplicate }: { campaign: Campaign } & Handlers) {
   const actions = rowActionsFor(campaign);
-  if (actions.length === 0) {
-    return null;
-  }
-
   const items: MenuItem[] = actions.map((action) =>
     action === "edit"
       ? { id: "edit", label: "Edit", icon: <Icon name="edit" />, onSelect: () => onEdit(campaign) }
@@ -37,6 +34,19 @@ function RowActions({ campaign, onEdit, onDelete }: { campaign: Campaign } & Han
           onSelect: () => onDelete(campaign),
         },
   );
+
+  if (onDuplicate && campaign.channel === "EMAIL") {
+    items.unshift({
+      id: "duplicate",
+      label: "Duplicate",
+      icon: <Icon name="plus" />,
+      onSelect: () => onDuplicate(campaign),
+    });
+  }
+
+  if (items.length === 0) {
+    return null;
+  }
 
   return (
     <Menu
@@ -80,11 +90,20 @@ export function CampaignTable({
   deliveries,
   onEdit,
   onDelete,
+  onDuplicate,
 }: {
   businessId: string;
   campaigns: Campaign[];
   deliveries: Record<string, CampaignDelivery>;
 } & Handlers) {
+  function isPartiallySent(campaign: Campaign) {
+    const delivery = deliveries[campaign.id];
+    return (
+      campaign.status === "FAILED" &&
+      delivery?.status === "ready" &&
+      delivery.summary.sentCount > 0
+    );
+  }
   return (
     <>
       <div className="hidden xl:block">
@@ -111,12 +130,21 @@ export function CampaignTable({
                   <Badge>{channelLabel(campaign.channel)}</Badge>
                 </Td>
                 <Td>
-                  <CampaignStatusBadge status={campaign.status} sendAt={campaign.sendAt} />
+                  <CampaignStatusBadge
+                    status={campaign.status}
+                    sendAt={campaign.sendAt}
+                    partiallySent={isPartiallySent(campaign)}
+                  />
                 </Td>
                 <Td className="text-muted">{whenLabel(campaign)}</Td>
                 <Td className="text-muted">{deliveryLabel(campaign, deliveries[campaign.id])}</Td>
                 <Td className="text-right">
-                  <RowActions campaign={campaign} onEdit={onEdit} onDelete={onDelete} />
+                  <RowActions
+                    campaign={campaign}
+                    onEdit={onEdit}
+                    onDelete={onDelete}
+                    onDuplicate={onDuplicate}
+                  />
                 </Td>
               </Tr>
             ))}
@@ -131,12 +159,21 @@ export function CampaignTable({
               <div className="min-w-0 space-y-2">
                 <NameCell businessId={businessId} campaign={campaign} />
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <CampaignStatusBadge status={campaign.status} sendAt={campaign.sendAt} />
+                  <CampaignStatusBadge
+                    status={campaign.status}
+                    sendAt={campaign.sendAt}
+                    partiallySent={isPartiallySent(campaign)}
+                  />
                   <Badge>{channelLabel(campaign.channel)}</Badge>
                 </div>
               </div>
               <div className="-mr-2 -mt-2">
-                <RowActions campaign={campaign} onEdit={onEdit} onDelete={onDelete} />
+                <RowActions
+                  campaign={campaign}
+                  onEdit={onEdit}
+                  onDelete={onDelete}
+                  onDuplicate={onDuplicate}
+                />
               </div>
             </div>
             <dl className="mt-3 space-y-1 text-[13px]">
