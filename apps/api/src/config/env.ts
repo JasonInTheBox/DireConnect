@@ -13,6 +13,7 @@ function getRequiredEnv(name: string) {
 export const apiEnv = {
     databaseUrl: getRequiredEnv("DATABASE_URL"),
     supabaseUrl: getRequiredEnv("SUPABASE_URL"),
+    supabasePublishableKey: getRequiredEnv("SUPABASE_PUBLISHABLE_KEY"),
     redisUrl: getRequiredEnv("REDIS_URL"),
     nodeEnv: process.env.NODE_ENV ?? "development",
     campaignSenderAllowlist: process.env.CAMPAIGN_SENDER_ALLOWLIST ?? "",

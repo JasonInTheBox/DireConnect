@@ -38,4 +38,26 @@ describe("createCampaignSchema", () => {
 
     expect(result.success).toBe(false);
   });
+
+  it("rejects an invalid sendAt date string", () => {
+    const result = createCampaignSchema.safeParse({
+      title: "Test Campaign",
+      message: "Hello customers",
+      channel: "EMAIL",
+      sendAt: "not-a-valid-date",
+    });
+
+    expect(result.success).toBe(false);
+  });
+
+  it("accepts an empty string sendAt", () => {
+    const result = createCampaignSchema.safeParse({
+      title: "Test Campaign",
+      message: "Hello customers",
+      channel: "EMAIL",
+      sendAt: "",
+    });
+
+    expect(result.success).toBe(true);
+  });
 });

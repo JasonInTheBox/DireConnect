@@ -7,6 +7,7 @@ const mocks = {
   businessFindUnique: vi.fn(),
   customerFindMany: vi.fn(),
   customerCreate: vi.fn(),
+  customerCreateMany: vi.fn(),
   customerUpdateMany: vi.fn(),
   customerFindFirst: vi.fn(),
   customerDeleteMany: vi.fn(),
@@ -29,6 +30,7 @@ function createTestApp() {
     customer: {
       findMany: mocks.customerFindMany,
       create: mocks.customerCreate,
+      createMany: mocks.customerCreateMany,
       updateMany: mocks.customerUpdateMany,
       findFirst: mocks.customerFindFirst,
       deleteMany: mocks.customerDeleteMany,
@@ -222,20 +224,27 @@ describe("customer routes", () => {
     count: 1,
   });
 
-  mocks.customerFindFirst.mockResolvedValue({
-    id: "customer-1",
-    ownerId: "user-1",
-    businessId: "business-1",
-    firstName: "Alice Updated",
-    lastName: "Chen",
-    email: "alice.updated@example.com",
-    phone: "1234567890",
-    emailOptIn: true,
-    smsOptIn: false,
-    unsubscribedAt: null,
-    createdAt: new Date("2026-01-01T00:00:00.000Z"),
-    updatedAt: new Date("2026-01-02T00:00:00.000Z"),
-  });
+  mocks.customerFindFirst
+    .mockResolvedValueOnce({
+      id: "customer-1",
+      emailOptIn: true,
+      smsOptIn: false,
+      unsubscribedAt: null,
+    })
+    .mockResolvedValueOnce({
+      id: "customer-1",
+      ownerId: "user-1",
+      businessId: "business-1",
+      firstName: "Alice Updated",
+      lastName: "Chen",
+      email: "alice.updated@example.com",
+      phone: "1234567890",
+      emailOptIn: true,
+      smsOptIn: false,
+      unsubscribedAt: null,
+      createdAt: new Date("2026-01-01T00:00:00.000Z"),
+      updatedAt: new Date("2026-01-02T00:00:00.000Z"),
+    });
 
   const response = await request(createTestApp())
     .put("/businesses/business-1/customer/customer-1")
@@ -291,9 +300,7 @@ it("PUT /businesses/:businessId/customer/:customerId returns 404 when customer i
     name: "Jason's Test Business",
   });
 
-  mocks.customerUpdateMany.mockResolvedValue({
-    count: 0,
-  });
+  mocks.customerFindFirst.mockResolvedValue(null);
 
   const response = await request(createTestApp())
     .put("/businesses/business-1/customer/customer-1")
@@ -308,7 +315,77 @@ it("PUT /businesses/:businessId/customer/:customerId returns 404 when customer i
 
   expect(response.status).toBe(404);
   expect(response.body.error).toBe("Customer not found");
-  expect(mocks.customerFindFirst).not.toHaveBeenCalled();
+  expect(mocks.customerUpdateMany).not.toHaveBeenCalled();
+});
+
+it("POST with no opt-in leaves unsubscribedAt null instead of marking as unsubscribed", async () => {
+  mocks.businessFindUnique.mockResolvedValue({ id: "business-1", ownerId: "user-1" });
+  mocks.customerCreate.mockResolvedValue({ id: "customer-3", unsubscribedAt: null });
+
+  const response = await request(createTestApp())
+    .post("/businesses/business-1/customer")
+    .send({ firstName: "Bob", email: "bob@example.com", emailOptIn: false, smsOptIn: false });
+
+  expect(response.status).toBe(201);
+  expect(mocks.customerCreate.mock.calls[0][0].data.unsubscribedAt).toBeNull();
+});
+
+it("PUT preserves existing unsubscribedAt and does not mark never-opted-in customers as unsubscribed", async () => {
+  const originalUnsubscribedAt = new Date("2026-02-01T00:00:00.000Z");
+  mocks.businessFindUnique.mockResolvedValue({ id: "business-1", ownerId: "user-1" });
+  mocks.customerUpdateMany.mockResolvedValue({ count: 1 });
+
+  // Case 1: already unsubscribed -> timestamp is preserved
+  mocks.customerFindFirst
+    .mockResolvedValueOnce({
+      id: "customer-1",
+      emailOptIn: false,
+      smsOptIn: false,
+      unsubscribedAt: originalUnsubscribedAt,
+    })
+    .mockResolvedValueOnce({ id: "customer-1", unsubscribedAt: originalUnsubscribedAt });
+
+  await request(createTestApp())
+    .put("/businesses/business-1/customer/customer-1")
+    .send({ firstName: "Bob", notes: "Updated note", emailOptIn: false, smsOptIn: false });
+
+  expect(mocks.customerUpdateMany.mock.calls[0][0].data.unsubscribedAt).toEqual(
+    originalUnsubscribedAt,
+  );
+
+  // Case 2: never opted in -> stays null
+  mocks.customerFindFirst
+    .mockResolvedValueOnce({
+      id: "customer-2",
+      emailOptIn: false,
+      smsOptIn: false,
+      unsubscribedAt: null,
+    })
+    .mockResolvedValueOnce({ id: "customer-2", unsubscribedAt: null });
+
+  await request(createTestApp())
+    .put("/businesses/business-1/customer/customer-2")
+    .send({ firstName: "Cara", emailOptIn: false, smsOptIn: false });
+
+  expect(mocks.customerUpdateMany.mock.calls[1][0].data.unsubscribedAt).toBeNull();
+
+  // Case 3: previously opted in -> opting out sets unsubscribedAt
+  mocks.customerFindFirst
+    .mockResolvedValueOnce({
+      id: "customer-3",
+      emailOptIn: true,
+      smsOptIn: false,
+      unsubscribedAt: null,
+    })
+    .mockResolvedValueOnce({ id: "customer-3" });
+
+  await request(createTestApp())
+    .put("/businesses/business-1/customer/customer-3")
+    .send({ firstName: "Dan", emailOptIn: false, smsOptIn: false });
+
+  expect(mocks.customerUpdateMany.mock.calls[2][0].data.unsubscribedAt).toBeInstanceOf(
+    Date,
+  );
 });
 
 
@@ -363,15 +440,55 @@ it("never sends the customer unsubscribe token to the client", async () => {
     mocks.customerFindMany.mockResolvedValue([]);
     mocks.customerCreate.mockResolvedValue({ id: "customer-1" });
     mocks.customerUpdateMany.mockResolvedValue({ count: 1 });
-    mocks.customerFindFirst.mockResolvedValue({ id: "customer-1" });
+    mocks.customerFindFirst
+      .mockResolvedValueOnce({ id: "customer-1", emailOptIn: false, smsOptIn: false, unsubscribedAt: null })
+      .mockResolvedValueOnce({ id: "customer-1" });
     const app = createTestApp();
 
     await request(app).get("/businesses/business-1/customer");
     await request(app).post("/businesses/business-1/customer").send({ firstName: "Alice", emailOptIn: false });
     await request(app).put("/businesses/business-1/customer/customer-1").send({ firstName: "Alice", emailOptIn: false });
 
-    for (const query of [mocks.customerFindMany, mocks.customerCreate, mocks.customerFindFirst]) {
-      expect(query).toHaveBeenCalledWith(expect.objectContaining({ omit: { unsubscribeToken: true } }));
-    }
+    expect(mocks.customerFindMany).toHaveBeenCalledWith(expect.objectContaining({ omit: { unsubscribeToken: true } }));
+    expect(mocks.customerCreate).toHaveBeenCalledWith(expect.objectContaining({ omit: { unsubscribeToken: true } }));
+    expect(mocks.customerFindFirst).toHaveBeenLastCalledWith(expect.objectContaining({ omit: { unsubscribeToken: true } }));
+  });
+
+  it("POST /bulk-delete deletes multiple owned customers at once", async () => {
+    mocks.businessFindUnique.mockResolvedValue({ id: "business-1", ownerId: "user-1" });
+    mocks.customerDeleteMany.mockResolvedValue({ count: 2 });
+
+    const response = await request(createTestApp())
+      .post("/businesses/business-1/customer/bulk-delete")
+      .send({ ids: ["c-1", "c-2"] });
+
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ deletedCount: 2 });
+    expect(mocks.customerDeleteMany).toHaveBeenCalledWith({
+      where: { id: { in: ["c-1", "c-2"] }, businessId: "business-1", ownerId: "user-1" },
+    });
+  });
+
+  it("POST /import validates and imports customers in bulk with explicit consent", async () => {
+    mocks.businessFindUnique.mockResolvedValue({ id: "business-1", ownerId: "user-1" });
+    mocks.customerCreateMany.mockResolvedValue({ count: 2 });
+
+    const response = await request(createTestApp())
+      .post("/businesses/business-1/customer/import")
+      .send({
+        customers: [
+          { firstName: "Ada", email: "ada@example.com", emailOptIn: true },
+          { firstName: "Bob", email: "bob@example.com" },
+        ],
+      });
+
+    expect(response.status).toBe(201);
+    expect(response.body).toEqual({ importedCount: 2 });
+    expect(mocks.customerCreateMany).toHaveBeenCalledWith({
+      data: expect.arrayContaining([
+        expect.objectContaining({ firstName: "Ada", emailOptIn: true, unsubscribedAt: null }),
+        expect.objectContaining({ firstName: "Bob", emailOptIn: false, unsubscribedAt: null }),
+      ]),
+    });
   });
 });
