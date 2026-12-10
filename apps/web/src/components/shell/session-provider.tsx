@@ -1,7 +1,8 @@
 "use client";
 
 import { createContext, Fragment, useContext, useEffect, useState, type ReactNode } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
+import { loginHrefWithNext } from "@/lib/navigation";
 import { supabase } from "@/lib/supabase";
 import { toSessionUser, type SessionUser } from "@/lib/session";
 
@@ -15,21 +16,30 @@ export function SessionProvider({
   fallback: ReactNode;
 }) {
   const router = useRouter();
+  const pathname = usePathname();
   const [user, setUser] = useState<SessionUser | null>(null);
 
   useEffect(() => {
     let active = true;
+    const loginHref = loginHrefWithNext(pathname);
 
-    supabase.auth.getSession().then(({ data }) => {
-      if (!active) {
-        return;
-      }
-      if (!data.session) {
-        router.replace("/login");
-        return;
-      }
-      setUser(toSessionUser(data.session.user));
-    });
+    supabase.auth
+      .getSession()
+      .then(({ data }) => {
+        if (!active) {
+          return;
+        }
+        if (!data.session) {
+          router.replace(loginHref);
+          return;
+        }
+        setUser(toSessionUser(data.session.user));
+      })
+      .catch(() => {
+        if (active) {
+          router.replace(loginHref);
+        }
+      });
 
     const {
       data: { subscription },
@@ -39,7 +49,7 @@ export function SessionProvider({
       }
       if (!session) {
         setUser(null);
-        router.replace("/login");
+        router.replace(loginHref);
         return;
       }
       setUser(toSessionUser(session.user));
@@ -49,7 +59,7 @@ export function SessionProvider({
       active = false;
       subscription.unsubscribe();
     };
-  }, [router]);
+  }, [router, pathname]);
 
   if (!user) {
     return <>{fallback}</>;

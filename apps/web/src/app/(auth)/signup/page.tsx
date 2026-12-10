@@ -8,6 +8,7 @@ import { SignupClosedNotice } from "@/components/auth/signup-closed-notice";
 import { Button, buttonClasses } from "@/components/ui/button";
 import { TextField } from "@/components/ui/field";
 import { FormError } from "@/components/ui/state";
+import { authErrorMessage, validateResetEmail } from "@/lib/account";
 import { focusFirstInvalid } from "@/lib/forms";
 import { isSignupDisabledError, SIGNUP_CLOSED_TITLE } from "@/lib/signupStatus";
 import { supabase } from "@/lib/supabase";
@@ -42,9 +43,14 @@ export default function SignupPage() {
     event.preventDefault();
     const form = event.currentTarget;
 
-    const nextErrors: { email?: string; password?: string } = {};
-    if (!email.trim()) nextErrors.email = "Enter your email address.";
-    if (!password) nextErrors.password = "Choose a password.";
+    const nextErrors: { email?: string; password?: string } = {
+      ...validateResetEmail(email),
+    };
+    if (!password) {
+      nextErrors.password = "Choose a password.";
+    } else if (password.length < 6) {
+      nextErrors.password = "Use at least 6 characters.";
+    }
     setErrors(nextErrors);
     setFormError(null);
 
@@ -54,20 +60,28 @@ export default function SignupPage() {
     }
 
     setSubmitting(true);
-    const { data, error } = await supabase.auth.signUp({ email: email.trim(), password });
-    setSubmitting(false);
+    let data: { session: unknown } | null = null;
+    let error: { message?: string; code?: string } | null = null;
+    try {
+      ({ data, error } = await supabase.auth.signUp({ email: email.trim(), password }));
+    } catch {
+      setFormError("Could not create your account. Check your connection and try again.");
+      return;
+    } finally {
+      setSubmitting(false);
+    }
 
     if (error) {
       if (isSignupDisabledError(error)) {
         setClosedByError(true);
         return;
       }
-      setFormError(error.message);
+      setFormError(authErrorMessage(error, "Could not create your account. Try again."));
       return;
     }
 
     // With email confirmation off, Supabase signs the user in straight away.
-    if (data.session) {
+    if (data?.session) {
       router.replace("/businesses");
       return;
     }

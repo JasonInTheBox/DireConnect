@@ -4,6 +4,7 @@ export const CUSTOMERS_PAGE_SIZE = 50;
 
 export type ConsentFilter = "all" | "opted-in" | "not-opted-in";
 export type EmailConsent = "opted-in" | "not-opted-in";
+export type CustomerSort = "newest" | "name-asc" | "name-desc" | "consent";
 
 /**
  * The API cannot tell "never opted in" from "unsubscribed": both end with
@@ -85,6 +86,24 @@ export function paginate<T>(
     from: total === 0 ? 0 : start + 1,
     to: start + slice.length,
   };
+}
+
+export function sortCustomers(customers: Customer[], sort: CustomerSort): Customer[] {
+  if (sort === "newest") {
+    return customers;
+  }
+  const copy = [...customers];
+  if (sort === "name-asc") {
+    return copy.sort((a, b) => fullName(a).localeCompare(fullName(b)));
+  }
+  if (sort === "name-desc") {
+    return copy.sort((a, b) => fullName(b).localeCompare(fullName(a)));
+  }
+  return copy.sort((a, b) => {
+    const aOpt = emailConsentOf(a) === "opted-in" ? 0 : 1;
+    const bOpt = emailConsentOf(b) === "opted-in" ? 0 : 1;
+    return aOpt - bOpt || fullName(a).localeCompare(fullName(b));
+  });
 }
 
 export function customerCountLabel(shown: number, total: number): string {

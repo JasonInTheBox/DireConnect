@@ -7,6 +7,7 @@ import {
 import { validate } from "../middleware/validate.js";
 import { requireAuth } from "../middleware/requireAuth.js";
 import type { AuthenticatedRequest } from "../middleware/requireAuth.js";
+import { parsePagination } from "../lib/pagination.js";
 
 function getParam(value: unknown): string | null {
   return typeof value === "string" ? value : null;
@@ -19,10 +20,29 @@ export function createBusinessRouter(db: typeof prisma = prisma) {
     "/",
     requireAuth,
     async (req: AuthenticatedRequest, res) => {
+      const pagination = parsePagination(req.query);
+      if ("error" in pagination) {
+        return res.status(400).json({ error: pagination.error });
+      }
+
+      const where = { ownerId: req.user!.id };
+
+      if (pagination.paginated) {
+        const [businesses, total] = await Promise.all([
+          db.business.findMany({
+            where,
+            orderBy: { createdAt: "desc" },
+            skip: pagination.skip,
+            take: pagination.take,
+          }),
+          db.business.count({ where }),
+        ]);
+        res.setHeader("X-Total-Count", String(total));
+        return res.json(businesses);
+      }
+
       const businesses = await db.business.findMany({
-        where: {
-          ownerId: req.user!.id,
-        },
+        where,
         orderBy: {
           createdAt: "desc",
         },
@@ -61,7 +81,7 @@ export function createBusinessRouter(db: typeof prisma = prisma) {
       const businessId = getParam(req.params.businessId);
 
       if (!businessId) {
-        return res.status(400).json({ error: "Invalid businesss ID" });
+        return res.status(400).json({ error: "Invalid business ID" });
       }
 
       const business = await db.business.findUnique({
@@ -82,18 +102,8 @@ export function createBusinessRouter(db: typeof prisma = prisma) {
         emailOptedInCustomers,
         smsOptedInCustomers,
         unsubscribedCustomers,
-
-        totalCampaigns,
-        draftCampaigns,
-        queuedCampaigns,
-        sentCampaigns,
-        failedCampaigns,
-
-        totalMessageLogs,
-        sentMessages,
-        failedMessages,
-        pendingMessages,
-
+        campaignsByStatus,
+        messagesByStatus,
         recentCampaigns,
       ] = await Promise.all([
         db.customer.count({
@@ -131,74 +141,22 @@ export function createBusinessRouter(db: typeof prisma = prisma) {
           },
         }),
 
-        db.campaign.count({
+        db.campaign.groupBy({
+          by: ["status"],
           where: {
             businessId,
             ownerId: req.user!.id,
           },
+          _count: { _all: true },
         }),
 
-        db.campaign.count({
-          where: {
-            businessId,
-            ownerId: req.user!.id,
-            status: "DRAFT",
-          },
-        }),
-
-        db.campaign.count({
-          where: {
-            businessId,
-            ownerId: req.user!.id,
-            status: "QUEUED",
-          },
-        }),
-
-        db.campaign.count({
-          where: {
-            businessId,
-            ownerId: req.user!.id,
-            status: "SENT",
-          },
-        }),
-
-        db.campaign.count({
-          where: {
-            businessId,
-            ownerId: req.user!.id,
-            status: "FAILED",
-          },
-        }),
-
-        db.messageLog.count({
+        db.messageLog.groupBy({
+          by: ["status"],
           where: {
             businessId,
             ownerId: req.user!.id,
           },
-        }),
-
-        db.messageLog.count({
-          where: {
-            businessId,
-            ownerId: req.user!.id,
-            status: "SENT",
-          },
-        }),
-
-        db.messageLog.count({
-          where: {
-            businessId,
-            ownerId: req.user!.id,
-            status: "FAILED",
-          },
-        }),
-
-        db.messageLog.count({
-          where: {
-            businessId,
-            ownerId: req.user!.id,
-            status: "PENDING",
-          },
+          _count: { _all: true },
         }),
 
         db.campaign.findMany({
@@ -220,6 +178,22 @@ export function createBusinessRouter(db: typeof prisma = prisma) {
           },
         }),
       ]);
+
+      const campaignCount = (status: "DRAFT" | "QUEUED" | "SENT" | "FAILED") =>
+        campaignsByStatus.find((row) => row.status === status)?._count._all ?? 0;
+      const draftCampaigns = campaignCount("DRAFT");
+      const queuedCampaigns = campaignCount("QUEUED");
+      const sentCampaigns = campaignCount("SENT");
+      const failedCampaigns = campaignCount("FAILED");
+      const totalCampaigns =
+        draftCampaigns + queuedCampaigns + sentCampaigns + failedCampaigns;
+
+      const messageCount = (status: "SENT" | "FAILED" | "PENDING") =>
+        messagesByStatus.find((row) => row.status === status)?._count._all ?? 0;
+      const sentMessages = messageCount("SENT");
+      const failedMessages = messageCount("FAILED");
+      const pendingMessages = messageCount("PENDING");
+      const totalMessageLogs = sentMessages + failedMessages + pendingMessages;
 
       const messageSuccessRate =
         sentMessages + failedMessages > 0
@@ -301,12 +275,10 @@ export function createBusinessRouter(db: typeof prisma = prisma) {
       }
       const { name, description, email, phone, website } = req.body;
 
-      const updatedBusiness = await db.business.update({
+      const result = await db.business.updateMany({
         where: {
-          id_ownerId: {
-            id: businessId,
-            ownerId: req.user!.id,
-          },
+          id: businessId,
+          ownerId: req.user!.id,
         },
         data: {
           name,
@@ -314,6 +286,19 @@ export function createBusinessRouter(db: typeof prisma = prisma) {
           email: email || null,
           phone: phone || null,
           website: website || null,
+        },
+      });
+
+      if (result.count === 0) {
+        return res.status(404).json({ error: "Business not found" });
+      }
+
+      const updatedBusiness = await db.business.findUnique({
+        where: {
+          id_ownerId: {
+            id: businessId,
+            ownerId: req.user!.id,
+          },
         },
       });
 
@@ -331,14 +316,16 @@ export function createBusinessRouter(db: typeof prisma = prisma) {
         return res.status(400).json({ error: "Invalid business ID" });
       }
 
-      await db.business.delete({
+      const result = await db.business.deleteMany({
         where: {
-          id_ownerId: {
-            id: businessId,
-            ownerId: req.user!.id,
-          },
+          id: businessId,
+          ownerId: req.user!.id,
         },
       });
+
+      if (result.count === 0) {
+        return res.status(404).json({ error: "Business not found" });
+      }
 
       res.status(204).send();
     },

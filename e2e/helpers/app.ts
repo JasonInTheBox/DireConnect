@@ -630,6 +630,10 @@ export async function mockApi(page: Page, options: ApiMockOptions) {
         return json(200, [...list]);
       }
 
+      if (campaignId && !action && request.method() === "GET") {
+        return target ? json(200, target) : json(404, { error: "Campaign not found" });
+      }
+
       if (!campaignId && request.method() === "POST") {
         if (body?.channel === "SMS") {
           return json(422, {

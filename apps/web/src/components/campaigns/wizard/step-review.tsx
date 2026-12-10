@@ -52,6 +52,9 @@ export function StepReview({
   sendError,
   sendErrorRef,
   onRecheck,
+  testEmail,
+  sendingTest,
+  onSendTest,
 }: {
   values: WizardValues;
   errors: Record<string, string>;
@@ -61,8 +64,11 @@ export function StepReview({
   sendError: SendFailure | null;
   sendErrorRef: RefObject<HTMLDivElement | null>;
   onRecheck: () => void;
+  testEmail?: string | null;
+  sendingTest?: boolean;
+  onSendTest?: () => void;
 }) {
-  const canRecheck = blocks.some((block) => block.code !== "email-unconfirmed");
+  const canRecheck = blocks.length > 0;
 
   return (
     <div className="space-y-6">
@@ -83,6 +89,20 @@ export function StepReview({
           </dd>
         </div>
       </dl>
+
+      {testEmail && onSendTest ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-control border border-line bg-surface px-3 py-2.5 text-sm">
+          <div className="min-w-0">
+            <p className="font-medium text-ink">Check how it looks in your inbox</p>
+            <p className="truncate text-xs text-muted">
+              Sends a preview with “[Test]” in the subject to {testEmail}.
+            </p>
+          </div>
+          <Button variant="secondary" size="sm" onClick={onSendTest} loading={sendingTest}>
+            Send test email
+          </Button>
+        </div>
+      ) : null}
 
       <RecipientSummary preview={preview} />
 

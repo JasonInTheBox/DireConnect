@@ -9,6 +9,7 @@ import { TextField } from "@/components/ui/field";
 import { FormError } from "@/components/ui/state";
 import { authErrorMessage, isWrongPassword } from "@/lib/account";
 import { focusFirstInvalid } from "@/lib/forms";
+import { safeNextPath } from "@/lib/navigation";
 import { INVITE_MAILTO } from "@/lib/signupStatus";
 import { supabase } from "@/lib/supabase";
 import { useApiWarmup } from "@/lib/useApiWarmup";
@@ -25,12 +26,19 @@ export default function LoginPage() {
 
   useApiWarmup();
 
+  function postLoginTarget() {
+    if (typeof window === "undefined") {
+      return "/businesses";
+    }
+    return safeNextPath(new URLSearchParams(window.location.search).get("next"));
+  }
+
   useEffect(() => {
     supabase.auth
       .getSession()
       .then(({ data }) => {
         if (data.session) {
-          router.replace("/businesses");
+          router.replace(postLoginTarget());
         }
       })
       .catch(() => undefined);
@@ -52,7 +60,14 @@ export default function LoginPage() {
     }
 
     setSubmitting(true);
-    const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
+    let error: unknown = null;
+    try {
+      ({ error } = await supabase.auth.signInWithPassword({ email: email.trim(), password }));
+    } catch {
+      setSubmitting(false);
+      setFormError("Could not log in. Check your connection and try again.");
+      return;
+    }
 
     if (error) {
       setSubmitting(false);
@@ -64,7 +79,7 @@ export default function LoginPage() {
       return;
     }
 
-    router.replace("/businesses");
+    router.replace(postLoginTarget());
   }
 
   return (

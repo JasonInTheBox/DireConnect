@@ -10,6 +10,9 @@ import type { Customer } from "@/lib/types";
 type Handlers = {
   onEdit: (customer: Customer) => void;
   onDelete: (customer: Customer) => void;
+  selectedIds?: ReadonlySet<string>;
+  onToggleSelect?: (id: string) => void;
+  onToggleSelectAll?: () => void;
 };
 
 function Missing({ label }: { label: string }) {
@@ -63,13 +66,31 @@ export function CustomerTable({
   customers,
   onEdit,
   onDelete,
+  selectedIds,
+  onToggleSelect,
+  onToggleSelectAll,
 }: { customers: Customer[] } & Handlers) {
+  const selectable = Boolean(selectedIds && onToggleSelect && onToggleSelectAll);
+  const allSelected =
+    selectable && customers.length > 0 && customers.every((c) => selectedIds!.has(c.id));
+
   return (
     <>
       <div className="hidden lg:block">
         <Table caption="Customers" fixed>
           <THead>
             <tr>
+              {selectable ? (
+                <Th className="w-10">
+                  <input
+                    type="checkbox"
+                    aria-label="Select all customers on this page"
+                    checked={allSelected}
+                    onChange={onToggleSelectAll}
+                    className="h-4 w-4 cursor-pointer accent-accent"
+                  />
+                </Th>
+              ) : null}
               <Th className="w-[26%]">Name</Th>
               <Th className="w-[34%]">Email</Th>
               <Th className="w-36">Phone</Th>
@@ -82,6 +103,17 @@ export function CustomerTable({
           <TBody>
             {customers.map((customer) => (
               <Tr key={customer.id}>
+                {selectable ? (
+                  <Td>
+                    <input
+                      type="checkbox"
+                      aria-label={`Select ${fullName(customer)}`}
+                      checked={selectedIds!.has(customer.id)}
+                      onChange={() => onToggleSelect!(customer.id)}
+                      className="h-4 w-4 cursor-pointer accent-accent"
+                    />
+                  </Td>
+                ) : null}
                 <Td className="overflow-hidden">
                   <Truncated>
                     <span className="font-medium text-ink">{fullName(customer)}</span>
@@ -114,9 +146,20 @@ export function CustomerTable({
         {customers.map((customer) => (
           <li key={customer.id} className="rounded-container border border-line bg-surface p-4">
             <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0 space-y-2">
-                <p className="truncate text-sm font-medium text-ink">{fullName(customer)}</p>
-                <ConsentBadges customer={customer} />
+              <div className="flex min-w-0 items-start gap-3">
+                {selectable ? (
+                  <input
+                    type="checkbox"
+                    aria-label={`Select ${fullName(customer)}`}
+                    checked={selectedIds!.has(customer.id)}
+                    onChange={() => onToggleSelect!(customer.id)}
+                    className="mt-1 h-4 w-4 shrink-0 cursor-pointer accent-accent"
+                  />
+                ) : null}
+                <div className="min-w-0 space-y-2">
+                  <p className="truncate text-sm font-medium text-ink">{fullName(customer)}</p>
+                  <ConsentBadges customer={customer} />
+                </div>
               </div>
               <div className="-mr-2 -mt-2">
                 <RowActions customer={customer} onEdit={onEdit} onDelete={onDelete} />

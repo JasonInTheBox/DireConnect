@@ -1,6 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
+import { apiEnv } from "../config/env.js";
 
 export const supabase = createClient(
-  process.env.SUPABASE_URL!,
-  process.env.SUPABASE_PUBLISHABLE_KEY!
+  apiEnv.supabaseUrl,
+  apiEnv.supabasePublishableKey,
 );

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { processCampaignJob } from "./campaignWorker.ts";
+import { processCampaignJob, processTestCampaignJob } from "./campaignWorker.ts";
 
 const mocks = {
   campaignFindFirst: vi.fn(),
@@ -348,5 +348,93 @@ describe("processCampaignJob", () => {
     expect(mocks.sendMessage).not.toHaveBeenCalled();
     expect(mocks.messageLogCreate).not.toHaveBeenCalled();
     expect(mocks.campaignUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it("strips trailing slashes from appUrl when building unsubscribe links", async () => {
+    mocks.campaignFindFirst.mockResolvedValue({
+      ...baseCampaign,
+      recipientSnapshots: [
+        {
+          customerId: "customer-1",
+          recipient: "alice@example.com",
+          eligible: true,
+          reason: null,
+          unsubscribeTokenAtQueue: "token-1",
+        },
+      ],
+    });
+    mocks.sendMessage.mockResolvedValue({ success: true });
+
+    await processCampaignJob(baseJobData, {
+      db: createMockDb() as any,
+      messageSender: mocks.sendMessage,
+      emailHtmlBuilder: mocks.emailHtmlBuilder,
+      appUrl: "https://api.example.com///",
+    });
+
+    expect(mocks.sendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        unsubscribeLink: "https://api.example.com/api/unsubscribe/token-1",
+      }),
+    );
+  });
+
+  it("records FAILED message logs when a campaign is blocked by safety limits", async () => {
+    const snapshots = Array.from({ length: 11 }, (_, index) => ({
+      customerId: `customer-${index + 1}`,
+      recipient: `user${index + 1}@example.com`,
+      eligible: true,
+      reason: null,
+      unsubscribeTokenAtQueue: `token-${index + 1}`,
+    }));
+
+    mocks.campaignFindFirst.mockResolvedValue({
+      ...baseCampaign,
+      recipientSnapshots: snapshots,
+    });
+
+    const result = await processCampaignJob(baseJobData, {
+      db: createMockDb() as any,
+      messageSender: mocks.sendMessage,
+      emailHtmlBuilder: mocks.emailHtmlBuilder,
+    });
+
+    expect(result).toMatchObject({ processed: true, sentCount: 0, failedCount: 11 });
+    expect(mocks.sendMessage).not.toHaveBeenCalled();
+    expect(mocks.messageLogCreate).toHaveBeenCalledTimes(11);
+    expect(mocks.messageLogCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        status: "FAILED",
+        errorMessage: expect.stringMatching(/10-recipient safety limit/),
+      }),
+    });
+    expect(mocks.campaignUpdateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { status: "FAILED" } }),
+    );
+  });
+
+  it("processTestCampaignJob sends a [Test] preview email without writing message logs", async () => {
+    mocks.campaignFindFirst.mockResolvedValue(baseCampaign);
+    mocks.sendMessage.mockResolvedValue({ success: true });
+
+    const result = await processTestCampaignJob(
+      { ...baseJobData, recipientEmail: "owner@example.com" },
+      {
+        db: createMockDb() as any,
+        messageSender: mocks.sendMessage,
+        emailHtmlBuilder: mocks.emailHtmlBuilder,
+      },
+    );
+
+    expect(result).toEqual({ sent: true });
+    expect(mocks.sendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        channel: "EMAIL",
+        recipient: "owner@example.com",
+        subject: "[Test] Summer Promo",
+        message: "Hello customers",
+      }),
+    );
+    expect(mocks.messageLogCreate).not.toHaveBeenCalled();
   });
 });

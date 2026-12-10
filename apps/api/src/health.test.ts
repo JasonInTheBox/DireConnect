@@ -37,3 +37,24 @@ describe("GET /api/keepalive", () => {
     expect(response.status).toBe(401);
   });
 });
+
+describe("API error handling and CORS", () => {
+  it("returns 400 for malformed JSON bodies instead of 500", async () => {
+    const response = await request(app)
+      .post("/api/businesses")
+      .set("Content-Type", "application/json")
+      .send("{invalid-json");
+
+    expect(response.status).toBe(400);
+    expect(response.body).toEqual({ error: "Invalid JSON body" });
+  });
+
+  it("does not return 500 for disallowed CORS origins", async () => {
+    const response = await request(app)
+      .get("/health")
+      .set("Origin", "https://evil.example.com");
+
+    expect(response.status).toBe(200);
+    expect(response.headers["access-control-allow-origin"]).toBeUndefined();
+  });
+});

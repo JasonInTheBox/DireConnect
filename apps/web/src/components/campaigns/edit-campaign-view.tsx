@@ -38,9 +38,9 @@ export function EditCampaignView({
   const businessName = businesses.find((business) => business.id === businessId)?.name ?? "Business";
   const listHref = `/businesses/${businessId}/campaigns`;
   const copy = COPY[mode];
-  // The API has no single-campaign endpoint, so read the list and find the campaign.
-  const { data, error, slow, refetch } = useApi<Campaign[]>(`/api/businesses/${businessId}/campaigns`);
-  const campaign = data?.find((item) => item.id === campaignId) ?? null;
+  const { data: campaign, error, slow, refetch } = useApi<Campaign>(
+    `/api/businesses/${businessId}/campaigns/${campaignId}`,
+  );
   const blockReason = campaign ? editBlockReason(campaign) : null;
 
   const backLink = (
@@ -65,9 +65,9 @@ export function EditCampaignView({
         description={copy.description}
       />
 
-      {data === null && error === null ? (
+      {campaign === null && error === null ? (
         <ListSkeleton rows={4} slow={slow} />
-      ) : data === null && error ? (
+      ) : campaign === null && error && error.status !== 404 ? (
         <ErrorState title="Couldn’t load the campaign" message={error.message} onRetry={refetch} />
       ) : !campaign ? (
         <EmptyState

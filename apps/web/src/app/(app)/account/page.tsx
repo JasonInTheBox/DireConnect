@@ -105,6 +105,8 @@ function SignInPanel() {
         return;
       }
       toast.success("Confirmation email sent");
+    } catch {
+      setMessage("Could not send the confirmation email. Check your connection and try again.");
     } finally {
       setResending(false);
     }
@@ -128,6 +130,8 @@ function SignInPanel() {
       } else {
         setMessage("Your email isn’t confirmed yet. Open the link in the confirmation email first.");
       }
+    } catch {
+      setMessage("Could not check your email status. Check your connection and try again.");
     } finally {
       setChecking(false);
     }
@@ -246,7 +250,13 @@ function PasswordPanel() {
         return;
       }
 
-      const { error } = await supabase.auth.updateUser({ password: values.password });
+      let error: unknown = null;
+      try {
+        ({ error } = await supabase.auth.updateUser({ password: values.password }));
+      } catch {
+        setFormError("Could not change the password. Check your connection and try again.");
+        return;
+      }
       if (error) {
         const text = authErrorMessage(error, "Could not change the password. Try again.");
         if (passwordErrorTarget(text) === "password") {

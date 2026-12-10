@@ -5,7 +5,10 @@ import { createBusinessRouter } from "./business.ts";
 
 const mocks = vi.hoisted(() => ({
   businessFindMany: vi.fn(),
+  businessFindUnique: vi.fn(),
   businessCreate: vi.fn(),
+  businessUpdateMany: vi.fn(),
+  businessDeleteMany: vi.fn(),
 }));
 
 vi.mock("../middleware/requireAuth.js", () => ({
@@ -23,7 +26,10 @@ function createTestApp() {
   const mockDb = {
     business: {
       findMany: mocks.businessFindMany,
+      findUnique: mocks.businessFindUnique,
       create: mocks.businessCreate,
+      updateMany: mocks.businessUpdateMany,
+      deleteMany: mocks.businessDeleteMany,
     },
   };
   const businessRouter = createBusinessRouter(mockDb as any);
@@ -42,7 +48,10 @@ describe("business routes", () => {
     vi.clearAllMocks();
 
     mocks.businessFindMany.mockReset();
+    mocks.businessFindUnique.mockReset();
     mocks.businessCreate.mockReset();
+    mocks.businessUpdateMany.mockReset();
+    mocks.businessDeleteMany.mockReset();
   });
 
   it("GET /businesses returns businesses owned by the logged-in user", async () => {
@@ -133,5 +142,27 @@ describe("business routes", () => {
 
     expect(response.status).toBe(400);
     expect(mocks.businessCreate).not.toHaveBeenCalled();
+  });
+
+  it("PUT /businesses/:businessId returns 404 when business does not exist", async () => {
+    mocks.businessUpdateMany.mockResolvedValue({ count: 0 });
+
+    const response = await request(createTestApp())
+      .put("/businesses/missing-id")
+      .send({ name: "Updated Name" });
+
+    expect(response.status).toBe(404);
+    expect(response.body.error).toBe("Business not found");
+  });
+
+  it("DELETE /businesses/:businessId returns 404 when business does not exist", async () => {
+    mocks.businessDeleteMany.mockResolvedValue({ count: 0 });
+
+    const response = await request(createTestApp()).delete(
+      "/businesses/missing-id",
+    );
+
+    expect(response.status).toBe(404);
+    expect(response.body.error).toBe("Business not found");
   });
 });

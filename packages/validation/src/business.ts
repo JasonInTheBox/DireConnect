@@ -22,10 +22,10 @@ const websiteSchema = z
     .optional();
 
 export const createBusinessSchema = z.object({
-    name: z.string().min(1, "Business name is required"),
-    description: z.string().optional(),
-    email: z.string().email().optional().or(z.literal("")),
-    phone: z.string().optional(),
+    name: z.string().trim().min(1, "Business name is required").max(120, "Keep business name under 120 characters"),
+    description: z.string().trim().max(1000, "Keep description under 1,000 characters").optional(),
+    email: z.string().trim().email().max(254).optional().or(z.literal("")),
+    phone: z.string().trim().max(40, "Keep phone number under 40 characters").optional(),
     website: websiteSchema,
 });
 

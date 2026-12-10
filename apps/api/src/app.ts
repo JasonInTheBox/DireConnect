@@ -24,7 +24,7 @@ const allowedOrigins = new Set([
     .split(",")
     .map((origin) => origin.trim().replace(/\/+$/, ""))
     .filter(Boolean),
-  "http://localhost:3000",
+  ...(process.env.NODE_ENV === "production" ? [] : ["http://localhost:3000"]),
 ]);
 
 app.use(
@@ -35,11 +35,12 @@ app.use(
                 return;
             }
 
-            callback(new Error(`Not allowed by CORS: ${origin}`));
+            callback(null, false);
         },
         credentials: true,
         methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allowedHeaders: ["Content-Type", "Authorization"],
+        exposedHeaders: ["X-Total-Count"],
     })
 );
 
@@ -77,6 +78,26 @@ app.use("/api/businesses", businessRouter);
 app.use("/api/businesses/:businessId/customers", customerRouter);
 app.use("/api/businesses/:businessId/campaigns", campaignRouter);
 app.use("/api/unsubscribe", unsubscribeLimiter, unsubscribeRouter);
+
+// Convert body-parser client errors (malformed JSON, payload too large) to 4xx
+// before Sentry so invalid client input does not produce 500s or error noise.
+app.use(
+  (
+    err: unknown,
+    _req: express.Request,
+    res: express.Response,
+    next: express.NextFunction,
+  ) => {
+    const bodyErr = err as { type?: unknown; status?: unknown } | null;
+    if (bodyErr?.type === "entity.parse.failed" || bodyErr?.status === 400) {
+      return res.status(400).json({ error: "Invalid JSON body" });
+    }
+    if (bodyErr?.type === "entity.too.large" || bodyErr?.status === 413) {
+      return res.status(413).json({ error: "Request body too large" });
+    }
+    return next(err);
+  },
+);
 
 Sentry.setupExpressErrorHandler(app);
 

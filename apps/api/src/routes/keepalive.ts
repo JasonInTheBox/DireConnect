@@ -120,11 +120,9 @@ async function withTimeout(
 }
 
 async function defaultGetRedis(): Promise<RedisLike> {
-  // Loaded on first use so that importing this module never opens a Redis
-  // connection (campaignQueue connects as soon as it is imported).
-  const { campaignQueue } = await import("../lib/campaignQueue.js");
+  const { getCampaignQueue } = await import("../lib/campaignQueue.js");
 
-  return (await campaignQueue.client) as unknown as RedisLike;
+  return (await getCampaignQueue().client) as unknown as RedisLike;
 }
 
 export function createKeepaliveRouter(deps: KeepaliveDeps = {}) {

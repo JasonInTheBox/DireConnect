@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("./supabase", () => ({
-  supabase: { auth: { getSession: vi.fn() } },
+  supabase: { auth: { getSession: vi.fn(), signOut: vi.fn() } },
 }));
 
 import { supabase } from "./supabase";
@@ -13,6 +13,7 @@ import {
 } from "./apiClient";
 
 const getSession = vi.mocked(supabase.auth.getSession);
+const signOut = vi.mocked(supabase.auth.signOut);
 const fetchMock = vi.fn();
 const assign = vi.fn();
 
@@ -33,6 +34,8 @@ function jsonResponse(status: number, body: unknown) {
 beforeEach(() => {
   fetchMock.mockReset();
   getSession.mockReset();
+  signOut.mockReset();
+  signOut.mockResolvedValue({ error: null } as never);
   assign.mockReset();
   vi.stubGlobal("fetch", fetchMock);
   vi.stubGlobal("window", { location: { assign } });
@@ -110,11 +113,12 @@ describe("apiFetch", () => {
     });
   });
 
-  it("sends the user to /login on a 401", async () => {
+  it("clears the local session and sends the user to /login on a 401", async () => {
     signedIn();
     fetchMock.mockResolvedValue(jsonResponse(401, { error: "Unauthorized" }));
 
     await expect(apiFetch("/api/businesses")).rejects.toMatchObject({ status: 401 });
+    expect(signOut).toHaveBeenCalledWith({ scope: "local" });
     expect(assign).toHaveBeenCalledWith("/login");
   });
 

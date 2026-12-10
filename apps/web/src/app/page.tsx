@@ -146,33 +146,33 @@ export default function Home() {
         <div aria-hidden="true" className="airmail-edge h-1.5" />
       </header>
 
-      <section className={`${WRAP} grid min-h-[calc(100svh-4.5rem)] items-center gap-12 pb-12 pt-28 lg:grid-cols-[minmax(0,1fr)_minmax(0,30rem)] lg:gap-20 lg:pt-12`}>
-        <div className="min-w-0">
-          <h1 className="display text-5xl leading-[1.04] text-ink [overflow-wrap:break-word] sm:text-6xl xl:text-7xl">
-            Write to the regulars who asked
-          </h1>
-          <p className="mt-6 max-w-lg text-xl text-muted">
-            Keep a customer list with their consent, send a short email, and see who it reached.
-          </p>
-          <div className="mt-10 flex flex-wrap gap-3">
-            <a href={TRY_MAIL} className={buttonClasses({ variant: "primary", className: `${BIG} shadow-float` })}>
-              <Icon name="send" /> Ask for an invite
-            </a>
-            <a href="#how-it-works" className={buttonClasses({ variant: "secondary", className: BIG })}>
-              See how it works
-            </a>
-          </div>
-          <p className="mt-6 max-w-md text-sm text-muted">
-            Accounts are by invitation and free while DireConnect is being tested. The button opens an email to {EMAIL}.
-          </p>
-        </div>
-        <div className="min-w-0">
-          <AudienceDemo />
-          <p className="mt-3 text-center text-sm text-muted">Flip a switch: only customers who said yes get the email.</p>
-        </div>
-      </section>
-
       <main>
+        <section className={`${WRAP} grid min-h-[calc(100svh-4.5rem)] items-center gap-12 pb-12 pt-28 lg:grid-cols-[minmax(0,1fr)_minmax(0,30rem)] lg:gap-20 lg:pt-12`}>
+          <div className="min-w-0">
+            <h1 className="display text-5xl leading-[1.04] text-ink [overflow-wrap:break-word] sm:text-6xl xl:text-7xl">
+              Write to the regulars who asked
+            </h1>
+            <p className="mt-6 max-w-lg text-xl text-muted">
+              Keep a customer list with their consent, send a short email, and see who it reached.
+            </p>
+            <div className="mt-10 flex flex-wrap gap-3">
+              <a href={TRY_MAIL} className={buttonClasses({ variant: "primary", className: `${BIG} shadow-float` })}>
+                <Icon name="send" /> Ask for an invite
+              </a>
+              <a href="#how-it-works" className={buttonClasses({ variant: "secondary", className: BIG })}>
+                See how it works
+              </a>
+            </div>
+            <p className="mt-6 max-w-md text-sm text-muted">
+              Accounts are by invitation and free while DireConnect is being tested. The button opens an email to {EMAIL}.
+            </p>
+          </div>
+          <div className="min-w-0">
+            <AudienceDemo />
+            <p className="mt-3 text-center text-sm text-muted">Flip a switch: only customers who said yes get the email.</p>
+          </div>
+        </section>
+
         <section id="how-it-works" className="scroll-mt-20 border-y border-line bg-sunken/60 py-28">
           <div className={WRAP}>
             <h2 className={H2}>From your list to their inbox</h2>

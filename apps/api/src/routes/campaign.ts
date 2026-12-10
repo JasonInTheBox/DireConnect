@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { campaignQueue } from "../lib/campaignQueue.js";
+import { getCampaignQueue } from "../lib/campaignQueue.js";
 import { prisma } from "@direconnect/db";
 import {
   CAMPAIGN_EMAIL_SAFETY_LIMITS,
@@ -12,6 +12,7 @@ import { requireAuth } from "../middleware/requireAuth.js";
 import { getCampaignEligibility } from "../lib/campaignEligibility.js";
 import type { AuthenticatedRequest } from "../middleware/requireAuth.js";
 import { apiEnv } from "../config/env.js";
+import { parsePagination } from "../lib/pagination.js";
 
 function getParam(value: unknown): string | null {
   return typeof value === "string" ? value : null;
@@ -45,7 +46,8 @@ function countByReason<T>(
 export function createCampaignRouter(
   db: typeof prisma = prisma,
   authMiddleware = requireAuth,
-  queue = campaignQueue,
+  queue?: Partial<Pick<ReturnType<typeof getCampaignQueue>, "add" | "getJob">> &
+    Pick<ReturnType<typeof getCampaignQueue>, "add">,
 ) {
   const campaignRouter = Router({ mergeParams: true });
 
@@ -70,23 +72,81 @@ export function createCampaignRouter(
         return res.status(400).json({ error: "Invalid business ID" });
       }
 
+      const pagination = parsePagination(req.query);
+      if ("error" in pagination) {
+        return res.status(400).json({ error: pagination.error });
+      }
+
       const business = await verifyBusinessOwnership(businessId, req.user!.id);
 
       if (!business) {
         return res.status(404).json({ error: "Business not found" });
       }
 
+      const where = {
+        businessId,
+        ownerId: req.user!.id,
+      };
+
+      if (pagination.paginated) {
+        const [campaigns, total] = await Promise.all([
+          db.campaign.findMany({
+            where,
+            orderBy: { createdAt: "desc" },
+            skip: pagination.skip,
+            take: pagination.take,
+          }),
+          db.campaign.count({ where }),
+        ]);
+        res.setHeader("X-Total-Count", String(total));
+        return res.json(campaigns);
+      }
+
       const campaigns = await db.campaign.findMany({
-        where: {
-          businessId,
-          ownerId: req.user!.id,
-        },
+        where,
         orderBy: {
           createdAt: "desc",
         },
       });
 
       res.json(campaigns);
+    },
+  );
+
+  campaignRouter.get(
+    "/:campaignId",
+    authMiddleware,
+    async (req: AuthenticatedRequest, res) => {
+      const businessId = getParam(req.params.businessId);
+      const campaignId = getParam(req.params.campaignId);
+
+      if (!businessId) {
+        return res.status(400).json({ error: "Invalid business ID" });
+      }
+
+      if (!campaignId) {
+        return res.status(400).json({ error: "Invalid campaign ID" });
+      }
+
+      const business = await verifyBusinessOwnership(businessId, req.user!.id);
+
+      if (!business) {
+        return res.status(404).json({ error: "Business not found" });
+      }
+
+      const campaign = await db.campaign.findFirst({
+        where: {
+          id: campaignId,
+          businessId,
+          ownerId: req.user!.id,
+        },
+      });
+
+      if (!campaign) {
+        return res.status(404).json({ error: "Campaign not found" });
+      }
+
+      res.json(campaign);
     },
   );
 
@@ -123,12 +183,33 @@ export function createCampaignRouter(
         return res.status(404).json({ error: "Campaign not found" });
       }
 
+      const pagination = parsePagination(req.query);
+      if ("error" in pagination) {
+        return res.status(400).json({ error: pagination.error });
+      }
+
+      const logWhere = {
+        campaignId,
+        businessId,
+        ownerId: req.user!.id,
+      };
+
+      if (pagination.paginated) {
+        const [logs, total] = await Promise.all([
+          db.messageLog.findMany({
+            where: logWhere,
+            orderBy: { createdAt: "desc" },
+            skip: pagination.skip,
+            take: pagination.take,
+          }),
+          db.messageLog.count({ where: logWhere }),
+        ]);
+        res.setHeader("X-Total-Count", String(total));
+        return res.json(logs);
+      }
+
       const logs = await db.messageLog.findMany({
-        where: {
-          campaignId,
-          businessId,
-          ownerId: req.user!.id,
-        },
+        where: logWhere,
         orderBy: {
           createdAt: "desc",
         },
@@ -623,59 +704,99 @@ export function createCampaignRouter(
         });
       }
 
-      const result = await db.campaign.updateMany({
-        where: {
-          id: campaignId,
-          businessId,
-          ownerId: req.user!.id,
-          status: "DRAFT",
-          channel: "EMAIL",
-        },
-        data: {
-          status: "QUEUED",
-        },
+      const queued = await db.$transaction(async (tx) => {
+        const result = await tx.campaign.updateMany({
+          where: {
+            id: campaignId,
+            businessId,
+            ownerId: req.user!.id,
+            status: "DRAFT",
+            channel: "EMAIL",
+          },
+          data: {
+            status: "QUEUED",
+          },
+        });
+
+        if (result.count === 0) {
+          return false;
+        }
+
+        await tx.campaignRecipientSnapshot.deleteMany({
+          where: {
+            campaignId,
+            businessId,
+            ownerId: req.user!.id,
+          },
+        });
+
+        await tx.campaignRecipientSnapshot.createMany({
+          data: snapshots,
+        });
+
+        return true;
       });
 
-      if (result.count === 0) {
+      if (!queued) {
         return res.status(404).json({
           error: "Draft campaign not found or campaign is already queued/sent",
         });
       }
 
-      await db.campaignRecipientSnapshot.deleteMany({
-        where: {
-          campaignId,
-          businessId,
-          ownerId: req.user!.id,
-        },
-      });
-
-      await db.campaignRecipientSnapshot.createMany({
-        data: snapshots,
-      });
-
       const delay = draftCampaign.sendAt
         ? Math.max(draftCampaign.sendAt.getTime() - Date.now(), 0)
         : 0;
 
-      await queue.add(
-        "send-campaign",
-        {
-          campaignId,
-          businessId,
-          ownerId: req.user!.id,
-        },
-        {
-          delay,
-          jobId: `campaign-${campaignId}`,
-          attempts: 3,
-          backoff: {
-            type: "custom",
+      const activeQueue = queue ?? getCampaignQueue();
+      try {
+        await activeQueue.add(
+          "send-campaign",
+          {
+            campaignId,
+            businessId,
+            ownerId: req.user!.id,
           },
-          removeOnComplete: true,
-          removeOnFail: false,
-        },
-      );
+          {
+            delay,
+            jobId: `campaign-${campaignId}`,
+            attempts: 3,
+            backoff: {
+              type: "custom",
+            },
+            removeOnComplete: true,
+            removeOnFail: false,
+          },
+        );
+      } catch (queueError) {
+        try {
+          await db.$transaction(async (tx) => {
+            await tx.campaign.updateMany({
+              where: {
+                id: campaignId,
+                businessId,
+                ownerId: req.user!.id,
+                status: "QUEUED",
+              },
+              data: {
+                status: "DRAFT",
+              },
+            });
+            await tx.campaignRecipientSnapshot.deleteMany({
+              where: {
+                campaignId,
+                businessId,
+                ownerId: req.user!.id,
+              },
+            });
+          });
+        } catch (rollbackError) {
+          console.error(
+            "Failed to roll back campaign status after queue error",
+            rollbackError,
+          );
+        }
+        throw queueError;
+      }
 
       res.json({
         message:
@@ -726,6 +847,392 @@ export function createCampaignRouter(
       }
 
       res.status(204).send();
+    },
+  );
+
+  campaignRouter.post(
+    "/:campaignId/test-send",
+    authMiddleware,
+    async (req: AuthenticatedRequest, res) => {
+      const businessId = getParam(req.params.businessId);
+      const campaignId = getParam(req.params.campaignId);
+
+      if (!businessId) {
+        return res.status(400).json({ error: "Invalid business ID" });
+      }
+      if (!campaignId) {
+        return res.status(400).json({ error: "Invalid campaign ID" });
+      }
+      if (!req.user?.email) {
+        return res.status(400).json({
+          error: "Your account has no email address to receive a test email.",
+        });
+      }
+
+      if (apiEnv.nodeEnv === "production") {
+        if (!req.user.emailConfirmed) {
+          return res.status(403).json({
+            error: "Confirm your account email before sending test emails.",
+          });
+        }
+        if (
+          !isCampaignSenderApproved(
+            req.user.id,
+            apiEnv.campaignSenderAllowlist,
+          )
+        ) {
+          return res.status(403).json({
+            error: "Campaign sending is not enabled for this account.",
+          });
+        }
+      }
+
+      const business = await verifyBusinessOwnership(businessId, req.user.id);
+      if (!business) {
+        return res.status(404).json({ error: "Business not found" });
+      }
+
+      const campaign = await db.campaign.findFirst({
+        where: {
+          id: campaignId,
+          businessId,
+          ownerId: req.user.id,
+        },
+      });
+      if (!campaign) {
+        return res.status(404).json({ error: "Campaign not found" });
+      }
+      if (campaign.channel === "SMS") {
+        return res.status(422).json({
+          error: "Test emails are only available for email campaigns.",
+        });
+      }
+
+      const activeQueue = queue ?? getCampaignQueue();
+      await activeQueue.add(
+        "send-test-campaign",
+        {
+          campaignId,
+          businessId,
+          ownerId: req.user.id,
+          recipientEmail: req.user.email,
+        },
+        {
+          attempts: 1,
+          removeOnComplete: true,
+          removeOnFail: true,
+        },
+      );
+
+      res.json({
+        message: "Test email queued",
+        recipient: req.user.email,
+      });
+    },
+  );
+
+  campaignRouter.post(
+    "/:campaignId/duplicate",
+    authMiddleware,
+    async (req: AuthenticatedRequest, res) => {
+      const businessId = getParam(req.params.businessId);
+      const campaignId = getParam(req.params.campaignId);
+
+      if (!businessId) {
+        return res.status(400).json({ error: "Invalid business ID" });
+      }
+      if (!campaignId) {
+        return res.status(400).json({ error: "Invalid campaign ID" });
+      }
+
+      const business = await verifyBusinessOwnership(businessId, req.user!.id);
+      if (!business) {
+        return res.status(404).json({ error: "Business not found" });
+      }
+
+      const source = await db.campaign.findFirst({
+        where: {
+          id: campaignId,
+          businessId,
+          ownerId: req.user!.id,
+        },
+      });
+      if (!source) {
+        return res.status(404).json({ error: "Campaign not found" });
+      }
+      if (source.channel === "SMS") {
+        return res.status(422).json({
+          error: "SMS campaigns are temporarily disabled and cannot be duplicated.",
+        });
+      }
+
+      const suffix = " (Copy)";
+      const baseTitle =
+        source.title.length + suffix.length > 200
+          ? source.title.slice(0, 200 - suffix.length)
+          : source.title;
+
+      const copy = await db.campaign.create({
+        data: {
+          ownerId: req.user!.id,
+          businessId,
+          title: `${baseTitle}${suffix}`,
+          message: source.message,
+          channel: "EMAIL",
+          targetAudience: source.targetAudience,
+          sendAt: null,
+        },
+      });
+
+      res.status(201).json(copy);
+    },
+  );
+
+  campaignRouter.post(
+    "/:campaignId/cancel",
+    authMiddleware,
+    async (req: AuthenticatedRequest, res) => {
+      const businessId = getParam(req.params.businessId);
+      const campaignId = getParam(req.params.campaignId);
+
+      if (!businessId) {
+        return res.status(400).json({ error: "Invalid business ID" });
+      }
+      if (!campaignId) {
+        return res.status(400).json({ error: "Invalid campaign ID" });
+      }
+
+      const business = await verifyBusinessOwnership(businessId, req.user!.id);
+      if (!business) {
+        return res.status(404).json({ error: "Business not found" });
+      }
+
+      const queuedCampaign = await db.campaign.findFirst({
+        where: {
+          id: campaignId,
+          businessId,
+          ownerId: req.user!.id,
+          status: "QUEUED",
+        },
+      });
+      if (!queuedCampaign) {
+        return res.status(409).json({
+          error: "Only queued or scheduled campaigns can be cancelled.",
+        });
+      }
+
+      const activeQueue = queue ?? getCampaignQueue();
+      if (activeQueue.getJob) {
+        const job = await activeQueue.getJob(`campaign-${campaignId}`);
+        if (job) {
+          const state = await job.getState();
+          if (state === "active") {
+            return res.status(409).json({
+              error: "This campaign is already being sent and can no longer be cancelled.",
+            });
+          }
+          await job.remove();
+        }
+      }
+
+      const cancelled = await db.$transaction(async (tx) => {
+        const result = await tx.campaign.updateMany({
+          where: {
+            id: campaignId,
+            businessId,
+            ownerId: req.user!.id,
+            status: "QUEUED",
+          },
+          data: {
+            status: "DRAFT",
+          },
+        });
+        if (result.count === 0) {
+          return false;
+        }
+        await tx.campaignRecipientSnapshot.deleteMany({
+          where: {
+            campaignId,
+            businessId,
+            ownerId: req.user!.id,
+          },
+        });
+        return true;
+      });
+
+      if (!cancelled) {
+        return res.status(409).json({
+          error: "This campaign is no longer queued and cannot be cancelled.",
+        });
+      }
+
+      const updated = await db.campaign.findFirst({
+        where: {
+          id: campaignId,
+          businessId,
+          ownerId: req.user!.id,
+        },
+      });
+
+      res.json(updated);
+    },
+  );
+
+  campaignRouter.post(
+    "/:campaignId/retry-failed",
+    authMiddleware,
+    async (req: AuthenticatedRequest, res) => {
+      const businessId = getParam(req.params.businessId);
+      const campaignId = getParam(req.params.campaignId);
+
+      if (!businessId) {
+        return res.status(400).json({ error: "Invalid business ID" });
+      }
+      if (!campaignId) {
+        return res.status(400).json({ error: "Invalid campaign ID" });
+      }
+
+      if (apiEnv.nodeEnv === "production") {
+        if (!req.user?.emailConfirmed) {
+          return res.status(403).json({
+            error: "Confirm your account email before sending campaigns.",
+          });
+        }
+        if (
+          !isCampaignSenderApproved(
+            req.user!.id,
+            apiEnv.campaignSenderAllowlist,
+          )
+        ) {
+          return res.status(403).json({
+            error: "Campaign sending is not enabled for this account.",
+          });
+        }
+      }
+
+      const business = await verifyBusinessOwnership(businessId, req.user!.id);
+      if (!business) {
+        return res.status(404).json({ error: "Business not found" });
+      }
+
+      const failedCampaign = await db.campaign.findFirst({
+        where: {
+          id: campaignId,
+          businessId,
+          ownerId: req.user!.id,
+          status: "FAILED",
+          channel: "EMAIL",
+        },
+      });
+      if (!failedCampaign) {
+        return res.status(409).json({
+          error: "Only failed email campaigns can retry failed recipients.",
+        });
+      }
+
+      const [snapshots, logs] = await Promise.all([
+        db.campaignRecipientSnapshot.findMany({
+          where: { campaignId, businessId, ownerId: req.user!.id, eligible: true },
+          select: { customerId: true },
+        }),
+        db.messageLog.findMany({
+          where: {
+            campaignId,
+            businessId,
+            ownerId: req.user!.id,
+            status: "FAILED",
+          },
+          select: { id: true, customerId: true },
+        }),
+      ]);
+
+      const eligibleIds = new Set(snapshots.map((snapshot) => snapshot.customerId));
+      const retryableLogIds = logs
+        .filter((log) => eligibleIds.has(log.customerId))
+        .map((log) => log.id);
+
+      if (retryableLogIds.length === 0) {
+        return res.status(409).json({
+          error: "There are no failed deliveries to retry.",
+        });
+      }
+
+      const moved = await db.$transaction(async (tx) => {
+        const result = await tx.campaign.updateMany({
+          where: {
+            id: campaignId,
+            businessId,
+            ownerId: req.user!.id,
+            status: "FAILED",
+            channel: "EMAIL",
+          },
+          data: {
+            status: "QUEUED",
+            sendAt: null,
+          },
+        });
+        if (result.count === 0) {
+          return false;
+        }
+        await tx.messageLog.deleteMany({
+          where: {
+            id: { in: retryableLogIds },
+            campaignId,
+            businessId,
+            ownerId: req.user!.id,
+          },
+        });
+        return true;
+      });
+
+      if (!moved) {
+        return res.status(409).json({
+          error: "Campaign could not be queued for retry.",
+        });
+      }
+
+      const activeQueue = queue ?? getCampaignQueue();
+      try {
+        await activeQueue.add(
+          "send-campaign",
+          {
+            campaignId,
+            businessId,
+            ownerId: req.user!.id,
+          },
+          {
+            jobId: `campaign-${campaignId}-retry-${Date.now()}`,
+            attempts: 3,
+            backoff: { type: "custom" },
+            removeOnComplete: true,
+            removeOnFail: false,
+          },
+        );
+      } catch (queueError) {
+        try {
+          await db.campaign.updateMany({
+            where: {
+              id: campaignId,
+              businessId,
+              ownerId: req.user!.id,
+              status: "QUEUED",
+            },
+            data: { status: "FAILED" },
+          });
+        } catch (rollbackError) {
+          console.error(
+            "Failed to roll back campaign status after retry queue error",
+            rollbackError,
+          );
+        }
+        throw queueError;
+      }
+
+      res.json({
+        message: "Retrying failed recipients",
+        campaignId,
+        retryCount: retryableLogIds.length,
+      });
     },
   );
 

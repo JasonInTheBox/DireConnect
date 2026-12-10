@@ -66,3 +66,25 @@ export function FormError({ message }: { message: string }) {
     </p>
   );
 }
+
+export function RefreshErrorBanner({
+  message,
+  onRetry,
+}: {
+  message?: string;
+  onRetry: () => void;
+}) {
+  return (
+    <div
+      role="alert"
+      className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-control border border-warning bg-warning-soft px-3 py-2 text-sm"
+    >
+      <span className="text-ink">
+        {message ?? "Couldn’t refresh. Showing the earlier data."}
+      </span>
+      <Button size="sm" onClick={onRetry}>
+        Try again
+      </Button>
+    </div>
+  );
+}

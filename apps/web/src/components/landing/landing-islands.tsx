@@ -15,11 +15,14 @@ export function RedirectIfSignedIn() {
   useApiWarmup();
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data }) => {
-      if (data.session) {
-        router.replace("/businesses");
-      }
-    });
+    supabase.auth
+      .getSession()
+      .then(({ data }) => {
+        if (data.session) {
+          router.replace("/businesses");
+        }
+      })
+      .catch(() => undefined);
   }, [router]);
 
   return null;

@@ -19,6 +19,10 @@ export type SendCampaignJobData = {
   ownerId: string;
 };
 
+export type SendTestCampaignJobData = SendCampaignJobData & {
+  recipientEmail: string;
+};
+
 type CampaignJobDependencies = {
   db?: typeof prisma;
   messageSender?: typeof sendMessage;
@@ -59,7 +63,7 @@ export async function processCampaignJob(
   const messageSender = dependencies.messageSender ?? sendMessage;
   const emailHtmlBuilder =
     dependencies.emailHtmlBuilder ?? buildCampaignEmailHtml;
-  const appUrl = dependencies.appUrl ?? workerEnv.appUrl;
+  const appUrl = (dependencies.appUrl ?? workerEnv.appUrl).replace(/\/+$/, "");
   const now = dependencies.now ?? (() => new Date());
 
   const campaign = await db.campaign.findFirst({
@@ -153,6 +157,24 @@ export async function processCampaignJob(
   }
 
   if (campaignBlockReason) {
+    for (const snapshot of campaign.recipientSnapshots) {
+      await db.messageLog.create({
+        data: {
+          ownerId: campaign.ownerId,
+          businessId: campaign.businessId,
+          campaignId: campaign.id,
+          customerId: snapshot.customerId,
+          channel: campaign.channel,
+          recipient: snapshot.recipient ?? "MISSING",
+          status: "FAILED",
+          errorMessage: snapshot.eligible
+            ? campaignBlockReason
+            : snapshot.reason ?? campaignBlockReason,
+          sentAt: null,
+        },
+      });
+    }
+
     await db.campaign.updateMany({
       where: {
         id: campaign.id,
@@ -401,21 +423,80 @@ export async function processCampaignJob(
   };
 }
 
+export async function processTestCampaignJob(
+  data: SendTestCampaignJobData,
+  dependencies: CampaignJobDependencies = {},
+): Promise<{ sent: boolean; errorMessage?: string }> {
+  const { campaignId, businessId, ownerId, recipientEmail } = data;
+  const db = dependencies.db ?? prisma;
+  const messageSender = dependencies.messageSender ?? sendMessage;
+  const emailHtmlBuilder =
+    dependencies.emailHtmlBuilder ?? buildCampaignEmailHtml;
+
+  const campaign = await db.campaign.findFirst({
+    where: {
+      id: campaignId,
+      businessId,
+      ownerId,
+      channel: "EMAIL",
+    },
+    include: {
+      business: true,
+    },
+  });
+
+  if (!campaign) {
+    return { sent: false, errorMessage: "Campaign not found" };
+  }
+
+  const requiresApprovedSender =
+    workerEnv.nodeEnv === "production" || workerEnv.messageMode === "resend";
+  const senderApproved = isCampaignSenderApproved(
+    ownerId,
+    workerEnv.campaignSenderAllowlist,
+  );
+  if (requiresApprovedSender && !senderApproved) {
+    return {
+      sent: false,
+      errorMessage: "Campaign sender is not approved for live email delivery.",
+    };
+  }
+
+  const htmlMessage = emailHtmlBuilder({
+    businessName: campaign.business.name,
+    campaignTitle: campaign.title,
+    message: campaign.message,
+    unsubscribeLink: null,
+    website: campaign.business.website,
+  });
+
+  const sendResult = await messageSender({
+    channel: "EMAIL",
+    recipient: recipientEmail,
+    subject: `[Test] ${campaign.title}`,
+    message: campaign.message,
+    htmlMessage,
+  });
+
+  return sendResult.success
+    ? { sent: true }
+    : { sent: false, errorMessage: sendResult.errorMessage ?? "Test send failed" };
+}
+
 export function startCampaignWorker() {
   const connection = new Redis(workerEnv.redisUrl, {
     maxRetriesPerRequest: null,
   });
 
-  const worker = new Worker<SendCampaignJobData>(
+  const worker = new Worker<SendCampaignJobData | SendTestCampaignJobData>(
     "campaign-send",
     async (job) => {
       console.log(`Received job ${job.id}: ${job.name}`);
-      try {
-        await processCampaignJob(job.data);
-      } catch (error) {
-        Sentry.captureException(error);
-        throw error;
+      if (job.name === "send-test-campaign") {
+        await processTestCampaignJob(job.data as SendTestCampaignJobData);
+        return;
       }
+      await processCampaignJob(job.data);
     },
     {
       connection,

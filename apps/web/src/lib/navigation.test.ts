@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   getBusinessIdFromPath,
   isNavActive,
+  loginHrefWithNext,
   pathForBusinessSwitch,
+  safeNextPath,
 } from "./navigation";
 
 describe("getBusinessIdFromPath", () => {
@@ -57,5 +59,27 @@ describe("isNavActive", () => {
   it("supports exact-only matching", () => {
     expect(isNavActive("/businesses", "/businesses", true)).toBe(true);
     expect(isNavActive("/businesses/a/dashboard", "/businesses", true)).toBe(false);
+  });
+});
+
+describe("safeNextPath and loginHrefWithNext", () => {
+  it("allows safe in-app paths and rejects external or auth-loop paths", () => {
+    expect(safeNextPath("/businesses/b1/campaigns/c1/analytics")).toBe(
+      "/businesses/b1/campaigns/c1/analytics",
+    );
+    expect(safeNextPath("https://evil.example.com")).toBe("/businesses");
+    expect(safeNextPath("//evil.example.com")).toBe("/businesses");
+    expect(safeNextPath("/login")).toBe("/businesses");
+    expect(safeNextPath("/signup")).toBe("/businesses");
+    expect(safeNextPath("/")).toBe("/businesses");
+    expect(safeNextPath(null)).toBe("/businesses");
+  });
+
+  it("appends ?next= only for non-default deep links", () => {
+    expect(loginHrefWithNext("/businesses/b1/customers")).toBe(
+      "/login?next=%2Fbusinesses%2Fb1%2Fcustomers",
+    );
+    expect(loginHrefWithNext("/businesses")).toBe("/login");
+    expect(loginHrefWithNext(undefined)).toBe("/login");
   });
 });
