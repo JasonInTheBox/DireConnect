@@ -29,6 +29,7 @@ describe("customerFormValues", () => {
       email: "",
       phone: "",
       notes: "",
+      tags: "",
       emailOptIn: false,
     });
   });
@@ -40,6 +41,7 @@ describe("customerFormValues", () => {
       email: "grace@navy.test",
       phone: "",
       notes: "Likes rye bread",
+      tags: "",
       emailOptIn: false,
     });
   });

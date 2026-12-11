@@ -7,8 +7,27 @@ export type CustomerFormValues = {
   email: string;
   phone: string;
   notes: string;
+  tags?: string;
   emailOptIn: boolean;
 };
+
+export function parseTagsInput(raw: string | undefined): string[] {
+  if (!raw) {
+    return [];
+  }
+  const seen = new Set<string>();
+  const tags: string[] = [];
+  for (const part of raw.split(",")) {
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      tags.push(trimmed);
+    }
+  }
+  return tags;
+}
 
 export function customerFormValues(customer?: Customer | null): CustomerFormValues {
   return {
@@ -17,6 +36,7 @@ export function customerFormValues(customer?: Customer | null): CustomerFormValu
     email: customer?.email ?? "",
     phone: customer?.phone ?? "",
     notes: customer?.notes ?? "",
+    tags: (customer?.tags ?? []).join(", "),
     emailOptIn: customer ? emailConsentOf(customer) === "opted-in" : false,
   };
 }
@@ -39,6 +59,7 @@ export function customerPayload(
     email: values.email.trim(),
     phone: values.phone.trim(),
     notes: values.notes.trim(),
+    ...(values.tags !== undefined ? { tags: parseTagsInput(values.tags) } : {}),
     emailOptIn: values.emailOptIn,
     smsOptIn: existing?.smsOptIn ?? false,
   };

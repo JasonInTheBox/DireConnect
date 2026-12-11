@@ -437,4 +437,42 @@ describe("processCampaignJob", () => {
     );
     expect(mocks.messageLogCreate).not.toHaveBeenCalled();
   });
+
+  it("personalizes {{firstName}} and {{businessName}} tokens and sets replyTo from business email", async () => {
+    mocks.campaignFindFirst.mockResolvedValue({
+      ...baseCampaign,
+      title: "Hi {{firstName}}, weekend special!",
+      message: "Hello {{firstName}}, visit {{businessName}} soon.",
+      business: {
+        ...baseCampaign.business,
+        email: "bakery@example.com",
+      },
+      recipientSnapshots: [
+        {
+          customerId: "customer-1",
+          recipient: "alice@example.com",
+          eligible: true,
+          reason: null,
+          unsubscribeTokenAtQueue: "token-1",
+        },
+      ],
+    });
+    mocks.customerFindMany.mockResolvedValue([{ ...currentCustomer, firstName: "Alice" }]);
+    mocks.sendMessage.mockResolvedValue({ success: true });
+
+    await processCampaignJob(baseJobData, {
+      db: createMockDb() as any,
+      messageSender: mocks.sendMessage,
+      emailHtmlBuilder: mocks.emailHtmlBuilder,
+      appUrl: "http://localhost:4000",
+    });
+
+    expect(mocks.sendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        subject: "Hi Alice, weekend special!",
+        message: expect.stringContaining("Hello Alice, visit Jason's Test Business soon."),
+        replyTo: "bakery@example.com",
+      }),
+    );
+  });
 });

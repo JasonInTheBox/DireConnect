@@ -46,8 +46,10 @@ export function filterCustomers(
       return true;
     }
 
-    // Phone is matched by digits only below, so raw text (name and email) is all we compare here.
-    const text = [fullName(customer), customer.email ?? ""].join(" ").toLowerCase();
+    // Phone is matched by digits only below, so raw text (name, email, tags) is all we compare here.
+    const text = [fullName(customer), customer.email ?? "", ...(customer.tags ?? [])]
+      .join(" ")
+      .toLowerCase();
     if (text.includes(needle)) {
       return true;
     }

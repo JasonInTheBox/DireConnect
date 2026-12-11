@@ -6,6 +6,22 @@ type CampaignEmailTemplateInput = {
     website?: string | null;
 };
 
+/**
+ * Replaces supported personalization tokens (`{{firstName}}`, `{{businessName}}`)
+ * with customer/business values and safe fallbacks.
+ */
+export function renderPersonalizedText(
+    template: string,
+    vars: { firstName?: string | null; businessName?: string | null },
+): string {
+    const firstName = vars.firstName?.trim() || "there";
+    const businessName = vars.businessName?.trim() || "";
+
+    return template
+        .replace(/\{\{\s*firstName\s*\}\}/gi, firstName)
+        .replace(/\{\{\s*businessName\s*\}\}/gi, businessName);
+}
+
 function escapeHtml(value: string) {
     return value
         .replaceAll("&", "&amp;")

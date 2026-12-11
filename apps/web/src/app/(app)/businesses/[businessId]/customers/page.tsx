@@ -6,6 +6,7 @@ import { CsvImportDialog } from "@/components/customers/csv-import-dialog";
 import { CustomerFormDialog } from "@/components/customers/customer-form-dialog";
 import { CustomerTable } from "@/components/customers/customer-table";
 import { CustomersToolbar } from "@/components/customers/customers-toolbar";
+import { ShareSignupDialog } from "@/components/customers/share-signup-dialog";
 import { useBusinesses } from "@/components/shell/businesses-provider";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -72,6 +73,7 @@ function CustomersView({ businessId }: { businessId: string }) {
   const [page, setPage] = useState(1);
   const [creating, setCreating] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [sharingSignup, setSharingSignup] = useState(false);
   const [editing, setEditing] = useState<Customer | null>(null);
   const [deleting, setDeleting] = useState<Customer | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
@@ -162,6 +164,9 @@ function CustomersView({ businessId }: { businessId: string }) {
         description="The people you keep in touch with. Only customers who agreed to receive emails are included in campaigns."
         actions={
           <>
+            <Button variant="secondary" onClick={() => setSharingSignup(true)}>
+              Share signup link
+            </Button>
             <Button variant="secondary" onClick={() => setImporting(true)}>
               Import CSV
             </Button>
@@ -304,6 +309,12 @@ function CustomersView({ businessId }: { businessId: string }) {
           arm();
           refetch();
         }}
+      />
+      <ShareSignupDialog
+        open={sharingSignup}
+        businessId={businessId}
+        businessName={businessName}
+        onClose={() => setSharingSignup(false)}
       />
       <ConfirmDialog
         open={bulkDeleting}

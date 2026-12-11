@@ -8,7 +8,10 @@ import {
 } from "@direconnect/validation";
 import { workerEnv } from "./config/env.js";
 import { sendMessage } from "./services/messageSender.js";
-import { buildCampaignEmailHtml } from "./services/emailTemplate.js";
+import {
+  buildCampaignEmailHtml,
+  renderPersonalizedText,
+} from "./services/emailTemplate.js";
 import { initSentry, Sentry } from "./lib/sentry.js";
 
 initSentry();
@@ -47,6 +50,7 @@ function isSkippedBeforeSendReason(reason: string | null | undefined) {
   return Boolean(
     reason &&
       (reason.startsWith("Customer does not match campaign audience") ||
+        reason === "Customer does not match target tags" ||
         reason === "Customer has unsubscribed" ||
         reason.startsWith("Customer has not opted in to") ||
         reason.startsWith("Customer has no ") ||
@@ -313,17 +317,26 @@ export async function processCampaignJob(
       ? `${appUrl}/api/unsubscribe/${unsubscribeToken}`
       : null;
 
+    const personalizedSubject = renderPersonalizedText(campaign.title, {
+      firstName: currentCustomer.firstName,
+      businessName: campaign.business.name,
+    });
+    const personalizedBody = renderPersonalizedText(campaign.message, {
+      firstName: currentCustomer.firstName,
+      businessName: campaign.business.name,
+    });
+
     const messageWithUnsubscribe =
       campaign.channel === "EMAIL" && unsubscribeLink
-        ? `${campaign.message}\n\nUnsubscribe: ${unsubscribeLink}`
-        : campaign.message;
+        ? `${personalizedBody}\n\nUnsubscribe: ${unsubscribeLink}`
+        : personalizedBody;
 
     const htmlMessage =
       campaign.channel === "EMAIL"
         ? emailHtmlBuilder({
             businessName: campaign.business.name,
-            campaignTitle: campaign.title,
-            message: campaign.message,
+            campaignTitle: personalizedSubject,
+            message: personalizedBody,
             unsubscribeLink,
             website: campaign.business.website,
           })
@@ -370,9 +383,10 @@ export async function processCampaignJob(
     const sendResult = await messageSender({
       channel: "EMAIL",
       recipient: currentCustomer.email,
-      subject: campaign.title,
+      subject: personalizedSubject,
       message: messageWithUnsubscribe,
       idempotencyKey: `campaign-${campaign.id}-customer-${snapshot.customerId}-recipient-${currentCustomer.email}`,
+      ...(campaign.business.email ? { replyTo: campaign.business.email } : {}),
       ...(htmlMessage ? { htmlMessage } : {}),
       ...(unsubscribeLink ? { unsubscribeLink } : {}),
     });
@@ -462,10 +476,19 @@ export async function processTestCampaignJob(
     };
   }
 
+  const previewTitle = renderPersonalizedText(campaign.title, {
+    firstName: "Alex",
+    businessName: campaign.business.name,
+  });
+  const previewBody = renderPersonalizedText(campaign.message, {
+    firstName: "Alex",
+    businessName: campaign.business.name,
+  });
+
   const htmlMessage = emailHtmlBuilder({
     businessName: campaign.business.name,
-    campaignTitle: campaign.title,
-    message: campaign.message,
+    campaignTitle: previewTitle,
+    message: previewBody,
     unsubscribeLink: null,
     website: campaign.business.website,
   });
@@ -473,8 +496,9 @@ export async function processTestCampaignJob(
   const sendResult = await messageSender({
     channel: "EMAIL",
     recipient: recipientEmail,
-    subject: `[Test] ${campaign.title}`,
-    message: campaign.message,
+    subject: `[Test] ${previewTitle}`,
+    message: previewBody,
+    ...(campaign.business.email ? { replyTo: campaign.business.email } : {}),
     htmlMessage,
   });
 

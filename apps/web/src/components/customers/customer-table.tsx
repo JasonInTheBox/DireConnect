@@ -123,6 +123,13 @@ export function CustomerTable({
                       {customer.notes}
                     </p>
                   ) : null}
+                  {customer.tags && customer.tags.length > 0 ? (
+                    <div className="mt-1 flex flex-wrap gap-1">
+                      {customer.tags.map((tag) => (
+                        <Badge key={tag}>{tag}</Badge>
+                      ))}
+                    </div>
+                  ) : null}
                 </Td>
                 <Td className="overflow-hidden">
                   <Truncated>{customer.email || <Missing label="No email" />}</Truncated>
@@ -159,6 +166,13 @@ export function CustomerTable({
                 <div className="min-w-0 space-y-2">
                   <p className="truncate text-sm font-medium text-ink">{fullName(customer)}</p>
                   <ConsentBadges customer={customer} />
+                  {customer.tags && customer.tags.length > 0 ? (
+                    <div className="flex flex-wrap gap-1">
+                      {customer.tags.map((tag) => (
+                        <Badge key={tag}>{tag}</Badge>
+                      ))}
+                    </div>
+                  ) : null}
                 </div>
               </div>
               <div className="-mr-2 -mt-2">

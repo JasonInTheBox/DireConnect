@@ -32,7 +32,7 @@ import {
 } from "@/lib/campaignWizard";
 import { focusFirstInvalid, splitFieldErrors } from "@/lib/forms";
 import { formatDateTime, localInputToIso } from "@/lib/schedule";
-import type { Campaign, CampaignPreviewResponse, DashboardResponse } from "@/lib/types";
+import type { Campaign, CampaignPreviewResponse, Customer, DashboardResponse } from "@/lib/types";
 import { useApi } from "@/lib/useApi";
 
 const COULD_NOT_CONFIRM =
@@ -108,6 +108,15 @@ export function CampaignWizard({
   }, [hasUnsavedChanges]);
 
   const dashboard = useApi<DashboardResponse>(`/api/businesses/${businessId}/dashboard`);
+  const customersList = useApi<Customer[]>(`/api/businesses/${businessId}/customers`);
+  const availableTags = Array.from(
+    new Set(
+      (customersList.data ?? [])
+        .flatMap((customer) => customer.tags ?? [])
+        .map((tag) => tag.trim())
+        .filter(Boolean),
+    ),
+  ).sort((a, b) => a.localeCompare(b));
   const preview = useApi<CampaignPreviewResponse>(
     isReview && draftId ? `/api/businesses/${businessId}/campaigns/${draftId}/preview` : null,
   );
@@ -424,6 +433,15 @@ export function CampaignWizard({
               loading={dashboard.loading}
               slow={dashboard.slow}
               failed={dashboard.error !== null}
+              availableTags={availableTags}
+              selectedTags={values.targetTags ?? []}
+              onToggleTag={(tag) => {
+                const current = values.targetTags ?? [];
+                const next = current.includes(tag)
+                  ? current.filter((item) => item !== tag)
+                  : [...current, tag];
+                setField("targetTags", next);
+              }}
             />
           ) : step === "message" ? (
             <StepMessage

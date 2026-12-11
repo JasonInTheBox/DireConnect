@@ -95,13 +95,35 @@ export function createCustomerRouter(
         return res.status(400).json({ error: "Invalid business ID" });
       }
 
-      const { firstName, lastName, email, phone, notes, emailOptIn, smsOptIn } =
+      const { firstName, lastName, email, phone, notes, tags, emailOptIn, smsOptIn } =
         req.body;
 
       const business = await verifyBusinessOwnership(businessId, req.user!.id);
 
       if (!business) {
         return res.status(404).json({ error: "Business not found" });
+      }
+
+      if (email) {
+        const duplicate = await db.customer.findFirst({
+          where: {
+            businessId,
+            ownerId: req.user!.id,
+            email: { equals: email, mode: "insensitive" },
+          },
+          select: { id: true },
+        });
+        if (duplicate) {
+          return res.status(409).json({
+            error: "A customer with this email address already exists in this business.",
+            details: [
+              {
+                path: ["email"],
+                message: "A customer with this email address already exists.",
+              },
+            ],
+          });
+        }
       }
 
       // Consent must be an explicit choice; never infer marketing consent.
@@ -117,6 +139,7 @@ export function createCustomerRouter(
           email: email || null,
           phone: phone || null,
           notes: notes || null,
+          tags: tags ?? [],
           emailOptIn: nextEmailOptIn,
           smsOptIn: nextSmsOptIn,
           unsubscribedAt: null,
@@ -145,7 +168,7 @@ export function createCustomerRouter(
         return res.status(400).json({ error: "Invalid customer ID" });
       }
 
-      const { firstName, lastName, email, phone, notes, emailOptIn, smsOptIn } =
+      const { firstName, lastName, email, phone, notes, tags, emailOptIn, smsOptIn } =
         req.body;
 
       const business = await verifyBusinessOwnership(businessId, req.user!.id);
@@ -172,6 +195,29 @@ export function createCustomerRouter(
         return res.status(404).json({ error: "Customer not found" });
       }
 
+      if (email) {
+        const duplicate = await db.customer.findFirst({
+          where: {
+            id: { not: customerId },
+            businessId,
+            ownerId: req.user!.id,
+            email: { equals: email, mode: "insensitive" },
+          },
+          select: { id: true },
+        });
+        if (duplicate) {
+          return res.status(409).json({
+            error: "A customer with this email address already exists in this business.",
+            details: [
+              {
+                path: ["email"],
+                message: "A customer with this email address already exists.",
+              },
+            ],
+          });
+        }
+      }
+
       const nextEmailOptIn = emailOptIn ?? false;
       const nextSmsOptIn = smsOptIn ?? false;
       const isSubscribedToAnyChannel = nextEmailOptIn || nextSmsOptIn;
@@ -194,6 +240,7 @@ export function createCustomerRouter(
           email: email || null,
           phone: phone || null,
           notes: notes || null,
+          ...(tags !== undefined ? { tags } : {}),
           emailOptIn: nextEmailOptIn,
           smsOptIn: nextSmsOptIn,
           unsubscribedAt: nextUnsubscribedAt,
@@ -317,7 +364,22 @@ export function createCustomerRouter(
         return res.status(404).json({ error: "Business not found" });
       }
 
+      const existingWithEmail = await db.customer.findMany({
+        where: {
+          businessId,
+          ownerId: req.user!.id,
+          email: { not: null },
+        },
+        select: { email: true },
+      });
+      const seenEmails = new Set(
+        existingWithEmail
+          .map((row) => row.email?.trim().toLowerCase())
+          .filter((value): value is string => Boolean(value)),
+      );
+
       const parsedRows = [];
+      let skippedDuplicates = 0;
       for (let index = 0; index < rawCustomers.length; index += 1) {
         const result = createCustomerSchema.safeParse(rawCustomers[index]);
         if (!result.success) {
@@ -327,6 +389,14 @@ export function createCustomerRouter(
           });
         }
         const row = result.data;
+        const normalizedEmail = row.email?.trim().toLowerCase() || null;
+        if (normalizedEmail) {
+          if (seenEmails.has(normalizedEmail)) {
+            skippedDuplicates += 1;
+            continue;
+          }
+          seenEmails.add(normalizedEmail);
+        }
         parsedRows.push({
           ownerId: req.user!.id,
           businessId,
@@ -335,6 +405,7 @@ export function createCustomerRouter(
           email: row.email || null,
           phone: row.phone || null,
           notes: row.notes || null,
+          tags: row.tags ?? [],
           emailOptIn: row.emailOptIn ?? false,
           smsOptIn: row.smsOptIn ?? false,
           unsubscribedAt: null,
@@ -342,11 +413,18 @@ export function createCustomerRouter(
         });
       }
 
+      if (parsedRows.length === 0) {
+        return res.status(201).json({ importedCount: 0, skippedDuplicates });
+      }
+
       const created = await db.customer.createMany({
         data: parsedRows,
       });
 
-      res.status(201).json({ importedCount: created.count });
+      res.status(201).json({
+        importedCount: created.count,
+        skippedDuplicates,
+      });
     },
   );
 

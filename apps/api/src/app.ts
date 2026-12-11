@@ -7,6 +7,8 @@ import { businessRouter } from "./routes/business.js";
 import { campaignRouter } from "./routes/campaign.js";
 import { unsubscribeRouter } from "./routes/unsubscribe.js";
 import { keepaliveRouter } from "./routes/keepalive.js";
+import { resendWebhookRouter } from "./routes/webhooks.js";
+import { publicSubscribeRouter } from "./routes/publicSubscribe.js";
 import { initSentry, Sentry } from "./lib/sentry.js";
 
 initSentry();
@@ -44,6 +46,9 @@ app.use(
     })
 );
 
+// Resend webhooks need the raw JSON body for HMAC signature verification.
+app.use("/api/webhooks/resend", resendWebhookRouter);
+
 app.use(express.json({ limit: "100kb" }));
 
 // shortcut: in-memory counters per API instance; move to a Redis store if the API scales out.
@@ -78,6 +83,7 @@ app.use("/api/businesses", businessRouter);
 app.use("/api/businesses/:businessId/customers", customerRouter);
 app.use("/api/businesses/:businessId/campaigns", campaignRouter);
 app.use("/api/unsubscribe", unsubscribeLimiter, unsubscribeRouter);
+app.use("/api/public/businesses", unsubscribeLimiter, publicSubscribeRouter);
 
 // Convert body-parser client errors (malformed JSON, payload too large) to 4xx
 // before Sentry so invalid client input does not produce 500s or error noise.

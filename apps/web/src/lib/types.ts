@@ -17,6 +17,7 @@ export type Customer = {
   email?: string | null;
   phone?: string | null;
   notes?: string | null;
+  tags?: string[];
   emailOptIn: boolean;
   smsOptIn: boolean;
   unsubscribedAt?: string | null;
@@ -64,6 +65,7 @@ export type Campaign = {
   status: CampaignStatus;
   sendAt?: string | null;
   targetAudience: CampaignAudience;
+  targetTags?: string[];
   createdAt: string;
   updatedAt: string;
 };

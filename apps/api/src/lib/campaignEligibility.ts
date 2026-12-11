@@ -5,11 +5,13 @@ type CustomerLike = {
     emailOptIn: boolean;
     smsOptIn: boolean;
     unsubscribedAt: Date | null;
+    tags?: string[] | null;
 }
 
 type campaignLike = {
     channel: "EMAIL" | "SMS"
     targetAudience: "ALL" | "EMAIL_OPTED_IN" | "SMS_OPTED_IN";
+    targetTags?: string[] | null;
 }
 
 export type CampaignEligibilityResult = {
@@ -34,6 +36,20 @@ export function getCampaignEligibility(
             eligible: false,
             reason: `Customer does not match campaign audience: ${campaign.targetAudience}`,
         };
+    }
+
+    const requiredTags = (campaign.targetTags ?? []).map((tag) => tag.trim().toLowerCase()).filter(Boolean);
+    if (requiredTags.length > 0) {
+        const customerTags = new Set((customer.tags ?? []).map((tag) => tag.trim().toLowerCase()));
+        const matchesTag = requiredTags.some((tag) => customerTags.has(tag));
+        if (!matchesTag) {
+            return {
+                customerId: customer.id,
+                recipient,
+                eligible: false,
+                reason: "Customer does not match target tags",
+            };
+        }
     }
 
     const hasOptedIn = campaign.channel === "EMAIL" ? customer.emailOptIn : customer.smsOptIn;
