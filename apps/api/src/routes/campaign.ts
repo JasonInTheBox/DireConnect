@@ -25,6 +25,7 @@ function isSkippedBeforeSendReason(errorMessage: string | null): boolean {
 
   return (
     errorMessage.startsWith("Customer does not match campaign audience") ||
+    errorMessage === "Customer does not match target tags" ||
     errorMessage === "Customer has unsubscribed" ||
     errorMessage.startsWith("Customer has not opted in to") ||
     errorMessage.startsWith("Customer has no ")
@@ -504,7 +505,7 @@ export function createCampaignRouter(
         return res.status(400).json({ error: "Invalid business ID" });
       }
 
-      const { title, message, channel, sendAt, targetAudience } = req.body;
+      const { title, message, channel, sendAt, targetAudience, targetTags } = req.body;
 
       const business = await verifyBusinessOwnership(businessId, req.user!.id);
 
@@ -527,6 +528,7 @@ export function createCampaignRouter(
           channel,
           sendAt: sendAt ? new Date(sendAt) : null,
           targetAudience: targetAudience ?? "ALL",
+          targetTags: targetTags ?? [],
         },
       });
 
@@ -550,7 +552,7 @@ export function createCampaignRouter(
         return res.status(400).json({ error: "Invalid campaign ID" });
       }
 
-      const { title, message, channel, sendAt, targetAudience } = req.body;
+      const { title, message, channel, sendAt, targetAudience, targetTags } = req.body;
 
       const business = await verifyBusinessOwnership(businessId, req.user!.id);
 
@@ -578,6 +580,7 @@ export function createCampaignRouter(
           channel,
           sendAt: sendAt ? new Date(sendAt) : null,
           targetAudience: targetAudience ?? "ALL",
+          targetTags: targetTags ?? [],
         },
       });
 
@@ -980,6 +983,7 @@ export function createCampaignRouter(
           message: source.message,
           channel: "EMAIL",
           targetAudience: source.targetAudience,
+          targetTags: source.targetTags ?? [],
           sendAt: null,
         },
       });

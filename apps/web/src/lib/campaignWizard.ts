@@ -21,10 +21,12 @@ export type WizardValues = {
   scheduledAt: string;
   /** New campaigns always send ALL; a legacy EMAIL_OPTED_IN draft keeps its value. */
   audience: "ALL" | "EMAIL_OPTED_IN";
+  /** Optional tag filter; empty means all opted-in email customers. */
+  targetTags?: string[];
 };
 
 export function wizardValues(
-  campaign?: Pick<Campaign, "title" | "message" | "sendAt" | "targetAudience"> | null,
+  campaign?: Pick<Campaign, "title" | "message" | "sendAt" | "targetAudience" | "targetTags"> | null,
   now: Date = new Date(),
 ): WizardValues {
   const sendAt = campaign?.sendAt ?? null;
@@ -37,6 +39,9 @@ export function wizardValues(
     timing: scheduled ? "schedule" : "now",
     scheduledAt: scheduled && sendAt ? toLocalInput(sendAt) : "",
     audience: campaign?.targetAudience === "EMAIL_OPTED_IN" ? "EMAIL_OPTED_IN" : "ALL",
+    ...(campaign?.targetTags && campaign.targetTags.length > 0
+      ? { targetTags: campaign.targetTags }
+      : {}),
   };
 }
 
@@ -71,6 +76,9 @@ export function campaignPayload(values: WizardValues) {
     message: values.message.trim(),
     channel: "EMAIL" as const,
     targetAudience: values.audience,
+    ...(values.targetTags && values.targetTags.length > 0
+      ? { targetTags: values.targetTags }
+      : {}),
     sendAt,
   };
 }

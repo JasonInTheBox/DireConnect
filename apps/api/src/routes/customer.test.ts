@@ -231,6 +231,7 @@ describe("customer routes", () => {
       smsOptIn: false,
       unsubscribedAt: null,
     })
+    .mockResolvedValueOnce(null)
     .mockResolvedValueOnce({
       id: "customer-1",
       ownerId: "user-1",
@@ -469,8 +470,9 @@ it("never sends the customer unsubscribe token to the client", async () => {
     });
   });
 
-  it("POST /import validates and imports customers in bulk with explicit consent", async () => {
+  it("POST /import validates, deduplicates existing & in-batch emails, and imports customers", async () => {
     mocks.businessFindUnique.mockResolvedValue({ id: "business-1", ownerId: "user-1" });
+    mocks.customerFindMany.mockResolvedValue([{ email: "existing@example.com" }]);
     mocks.customerCreateMany.mockResolvedValue({ count: 2 });
 
     const response = await request(createTestApp())
@@ -478,17 +480,32 @@ it("never sends the customer unsubscribe token to the client", async () => {
       .send({
         customers: [
           { firstName: "Ada", email: "ada@example.com", emailOptIn: true },
+          { firstName: "DupExisting", email: "EXISTING@example.com", emailOptIn: true },
+          { firstName: "DupBatch", email: "ADA@example.com", emailOptIn: true },
           { firstName: "Bob", email: "bob@example.com" },
         ],
       });
 
     expect(response.status).toBe(201);
-    expect(response.body).toEqual({ importedCount: 2 });
+    expect(response.body).toEqual({ importedCount: 2, skippedDuplicates: 2 });
     expect(mocks.customerCreateMany).toHaveBeenCalledWith({
       data: expect.arrayContaining([
         expect.objectContaining({ firstName: "Ada", emailOptIn: true, unsubscribedAt: null }),
         expect.objectContaining({ firstName: "Bob", emailOptIn: false, unsubscribedAt: null }),
       ]),
     });
+  });
+
+  it("POST rejects duplicate email within the same business with 409", async () => {
+    mocks.businessFindUnique.mockResolvedValue({ id: "business-1", ownerId: "user-1" });
+    mocks.customerFindFirst.mockResolvedValue({ id: "existing-1" });
+
+    const response = await request(createTestApp())
+      .post("/businesses/business-1/customer")
+      .send({ firstName: "Alice", email: "alice@example.com" });
+
+    expect(response.status).toBe(409);
+    expect(response.body.details?.[0]?.path).toEqual(["email"]);
+    expect(mocks.customerCreate).not.toHaveBeenCalled();
   });
 });

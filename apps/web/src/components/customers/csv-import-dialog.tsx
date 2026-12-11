@@ -62,14 +62,23 @@ export function CsvImportDialog({
     setImporting(true);
     setError(null);
     try {
-      const response = await apiFetch<{ importedCount: number }>(
+      const response = await apiFetch<{ importedCount: number; skippedDuplicates?: number }>(
         `/api/businesses/${businessId}/customers/import`,
         {
           method: "POST",
           body: { customers: parsed.rows },
         },
       );
-      toast.success(`Imported ${pluralize(response.importedCount, "customer")}`);
+      const skipped = response.skippedDuplicates ?? 0;
+      if (response.importedCount === 0 && skipped > 0) {
+        toast.success(`Skipped ${pluralize(skipped, "duplicate email")} — no new customers added`);
+      } else if (skipped > 0) {
+        toast.success(
+          `Imported ${pluralize(response.importedCount, "customer")} (${pluralize(skipped, "duplicate")} skipped)`,
+        );
+      } else {
+        toast.success(`Imported ${pluralize(response.importedCount, "customer")}`);
+      }
       setParsed(null);
       setFileName(null);
       onImported();

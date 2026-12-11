@@ -1,3 +1,5 @@
+import { personalizePreview } from "@/lib/campaignTemplates";
+
 /**
  * What the customer roughly sees, mirroring the worker's email template: the subject is the
  * campaign name; the body opens with a "Promotion from <business>" header, then the campaign
@@ -14,7 +16,8 @@ export function EmailPreview({
   subject: string;
   message: string;
 }) {
-  const title = subject.trim();
+  const title = personalizePreview(subject.trim(), { firstName: "Alex", businessName });
+  const previewMessage = personalizePreview(message, { firstName: "Alex", businessName });
 
   return (
     <section aria-labelledby="email-preview-heading" className="space-y-2">
@@ -40,8 +43,8 @@ export function EmailPreview({
           <p className="break-words font-semibold">
             {title || <span className="font-normal text-muted">Your campaign name</span>}
           </p>
-          {message.trim() ? (
-            <p className="whitespace-pre-wrap break-words">{message}</p>
+          {previewMessage.trim() ? (
+            <p className="whitespace-pre-wrap break-words">{previewMessage}</p>
           ) : (
             <p className="text-muted">Your message will appear here.</p>
           )}

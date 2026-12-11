@@ -10,6 +10,7 @@ export type SendMessageInput = {
   subject?: string;
   message: string;
   htmlMessage?: string;
+  replyTo?: string;
   idempotencyKey?: string;
   unsubscribeLink?: string;
 };
@@ -66,6 +67,7 @@ export function createResendEmailSender({
           to: [input.recipient],
           subject: input.subject ?? "Promotion",
           text: input.message,
+          ...(input.replyTo ? { replyTo: input.replyTo } : {}),
           ...(input.htmlMessage ? { html: input.htmlMessage } : {}),
           // Inbox one-click unsubscribe (RFC 8058); Gmail and Yahoo expect it from bulk senders.
           ...(input.unsubscribeLink

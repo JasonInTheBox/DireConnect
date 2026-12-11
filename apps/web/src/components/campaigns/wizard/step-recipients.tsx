@@ -9,6 +9,9 @@ export function StepRecipients({
   loading,
   slow,
   failed,
+  availableTags = [],
+  selectedTags = [],
+  onToggleTag,
 }: {
   businessId: string;
   /** Customers who agreed to receive emails; null until the dashboard request answers. */
@@ -16,6 +19,9 @@ export function StepRecipients({
   loading: boolean;
   slow: boolean;
   failed: boolean;
+  availableTags?: string[];
+  selectedTags?: string[];
+  onToggleTag?: (tag: string) => void;
 }) {
   const { maxRecipientsPerCampaign, maxEmailsPerRecipientPer24Hours } = CAMPAIGN_LIMITS;
 
@@ -23,8 +29,40 @@ export function StepRecipients({
     <div className="space-y-5">
       <p className="text-sm text-ink">
         Your campaign goes to customers who agreed to receive promotional emails, have an email
-        address and haven’t unsubscribed. You don’t need to choose an audience.
+        address and haven’t unsubscribed.
       </p>
+
+      {availableTags.length > 0 && onToggleTag ? (
+        <fieldset className="space-y-2 rounded-control border border-line bg-surface p-3">
+          <legend className="text-[13px] font-medium text-ink">
+            Filter by customer tags (optional)
+          </legend>
+          <p className="text-xs text-muted">
+            Leave all unchecked to reach every opted-in customer, or select tags to send only to
+            customers matching any selected tag.
+          </p>
+          <div className="flex flex-wrap gap-2 pt-1">
+            {availableTags.map((tag) => {
+              const active = selectedTags.includes(tag);
+              return (
+                <button
+                  key={tag}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => onToggleTag(tag)}
+                  className={
+                    active
+                      ? "rounded-control border border-accent bg-accent-soft px-2.5 py-1 text-xs font-medium text-accent"
+                      : "rounded-control border border-line-strong bg-canvas px-2.5 py-1 text-xs font-medium text-ink hover:bg-sunken"
+                  }
+                >
+                  {tag}
+                </button>
+              );
+            })}
+          </div>
+        </fieldset>
+      ) : null}
 
       <div aria-live="polite" className="space-y-2">
         {loading ? (

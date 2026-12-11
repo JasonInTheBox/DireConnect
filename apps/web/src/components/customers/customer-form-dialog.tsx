@@ -18,7 +18,7 @@ import { TextAreaField, TextField } from "@/components/ui/field";
 import { FormError } from "@/components/ui/state";
 import { useToast } from "@/components/ui/toast";
 
-const FIELDS = ["firstName", "lastName", "email", "phone", "notes"] as const;
+const FIELDS = ["firstName", "lastName", "email", "phone", "notes", "tags"] as const;
 
 type CustomerFormDialogProps = {
   open: boolean;
@@ -76,7 +76,7 @@ function CustomerForm({
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  function update(field: "firstName" | "lastName" | "email" | "phone" | "notes") {
+  function update(field: "firstName" | "lastName" | "email" | "phone" | "notes" | "tags") {
     return (event: { target: { value: string } }) =>
       setValues((previous) => ({ ...previous, [field]: event.target.value }));
   }
@@ -162,6 +162,15 @@ function CustomerForm({
         value={values.phone}
         onChange={update("phone")}
         error={errors.phone}
+      />
+      <TextField
+        label="Tags"
+        placeholder="VIP, Weekend regular"
+        hint="Optional. Separate tags with commas to target subsets of customers in campaigns."
+        autoComplete="off"
+        value={values.tags ?? ""}
+        onChange={update("tags")}
+        error={errors.tags}
       />
       <TextAreaField
         label="Notes"
