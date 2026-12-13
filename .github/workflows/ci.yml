@@ -20,7 +20,7 @@ jobs:
       SUPABASE_URL: https://example.supabase.co
       SUPABASE_PUBLISHABLE_KEY: fake-publishable-key
       REDIS_URL: redis://localhost:6379
-      CLIENT_URL: http://localhost:3000
+      CLIENT_URL: http://localhost:3000,http://localhost:3001
       APP_URL: http://localhost:4000
       MESSAGE_MODE: fake
       NEXT_PUBLIC_API_URL: http://localhost:4000
@@ -60,12 +60,15 @@ jobs:
           worker_pid=$!
           npm run build -w apps/web &
           web_pid=$!
+          npm run build -w apps/customer &
+          customer_pid=$!
 
           failed=""
           wait "$test_pid" || failed="$failed tests"
           wait "$api_pid" || failed="$failed api"
           wait "$worker_pid" || failed="$failed worker"
           wait "$web_pid" || failed="$failed frontend"
+          wait "$customer_pid" || failed="$failed customer-portal"
 
           if [ -n "$failed" ]; then
             printf 'Failed checks:%s\n' "$failed"

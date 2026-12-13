@@ -68,6 +68,14 @@ The free web service has a cold start and usage limits. Avoid paid add-ons, pers
 4. In Supabase Auth settings, update the Site URL and allowed redirect URLs to include the Vercel deployment origin. Keep any localhost callback needed for local development.
 5. Redeploy the frontend after changing environment variables.
 
+### Deploy the customer portal (`apps/customer`)
+
+1. Import the same repository into a second Vercel project and set its Root Directory to `apps/customer`.
+2. Configure `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_SUPABASE_URL`, and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`.
+3. Add the customer portal's Vercel origin to Render's comma-separated `CLIENT_URL` env var and to Supabase Auth's allowed redirect URLs.
+4. Set `NEXT_PUBLIC_CUSTOMER_PORTAL_URL` on the business `apps/web` Vercel project to the customer portal's public origin so counter QR posters point directly at `/explore/<businessId>`.
+5. Keep Supabase's "Allow new users to sign up" toggle enabled when you want customers to self-register freely, and verify new businesses via `npm run admin -- businesses verify <businessId>`.
+
 Vercel Hobby is only suitable when the project remains personal and non-commercial. The official terms reserve the right to change or disable Hobby services. [Vercel Hobby plan](https://vercel.com/docs/plans/hobby)
 
 ## Redis and the worker
@@ -151,7 +159,8 @@ Copy the example files to the corresponding ignored local files and keep secrets
 
 | App | Local file | Main variables |
 | --- | --- | --- |
-| Web | `apps/web/.env.local` | `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, optional `NEXT_PUBLIC_SENTRY_DSN` |
+| Business Web | `apps/web/.env.local` | `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, optional `NEXT_PUBLIC_SENTRY_DSN` |
+| Customer Web | `apps/customer/.env.local` | `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` |
 | API | `apps/api/.env` | `DATABASE_URL`, `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `REDIS_URL`, `CLIENT_URL`, `PORT`, optional `KEEPALIVE_TOKEN`, optional `SENTRY_DSN` |
 | Worker | `apps/worker/.env` | `DATABASE_URL`, `REDIS_URL`, `APP_URL`, `CAMPAIGN_SENDER_ALLOWLIST`, `MESSAGE_MODE=fake`, optional Resend/Sentry values |
 | Prisma CLI | `packages/db/.env` | `DIRECT_URL` and `DATABASE_URL` |
