@@ -1,0 +1,235 @@
+@import "tailwindcss";
+
+/* The theme is chosen by data-theme on <html> (set before paint from the saved choice or the OS). */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+:root {
+  color-scheme: light;
+  --canvas: #f6f1e7;
+  --surface: #fffdf8;
+  --sunken: #efe7d8;
+  --line: #e6dccb;
+  --line-strong: #cfc2a9;
+  --ink: #1f2a44;
+  --muted: #5d6273;
+  --accent: #1f2a44;
+  --accent-hover: #2d3b5d;
+  --accent-ink: #fffdf8;
+  --accent-soft: #e4e6ee;
+  --sky: #d9cdb4;
+  --pop: #b63a24;
+  --pop-strong: #8f2c1a;
+  --pop-ink: #fffdf8;
+  --pop-soft: #f6e3dc;
+  --success: #2f6b4a;
+  --success-soft: #e3efe6;
+  --warning: #85600f;
+  --warning-soft: #f5ecd6;
+  --danger: #9b2335;
+  --danger-soft: #f7e1e3;
+  --reward: #b63a24;
+  --reward-deep: #7f2716;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --canvas: #141925;
+  --surface: #1b2130;
+  --sunken: #10141d;
+  --line: #283044;
+  --line-strong: #384259;
+  --ink: #efe8d8;
+  --muted: #a8aebb;
+  --accent: #efe8d8;
+  --accent-hover: #fbf6ea;
+  --accent-ink: #1f2a44;
+  --accent-soft: #252d40;
+  --sky: #2e3850;
+  --pop: #c2452d;
+  --pop-strong: #ec8a73;
+  --pop-ink: #fffdf8;
+  --pop-soft: #3a2320;
+  --success: #7cc79c;
+  --success-soft: #16291f;
+  --warning: #e2bb6a;
+  --warning-soft: #2b2414;
+  --danger: #f0959b;
+  --danger-soft: #35191d;
+  --reward: #b63a24;
+  --reward-deep: #7f2716;
+}
+
+@theme inline {
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-sunken: var(--sunken);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-ink: var(--accent-ink);
+  --color-accent-soft: var(--accent-soft);
+  --color-sky: var(--sky);
+  --color-pop: var(--pop);
+  --color-reward: var(--reward);
+  --color-reward-deep: var(--reward-deep);
+  --color-pop-strong: var(--pop-strong);
+  --color-pop-ink: var(--pop-ink);
+  --color-pop-soft: var(--pop-soft);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+
+  --font-sans: var(--font-jakarta), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-fraunces), Georgia, serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+
+  --radius-control: 8px;
+  --radius-container: 14px;
+
+  --shadow-float: 0 18px 40px -16px rgb(31 42 68 / 0.22), 0 2px 6px rgb(31 42 68 / 0.06);
+  --shadow-card: 0 1px 2px rgb(31 42 68 / 0.06), 0 6px 16px -8px rgb(31 42 68 / 0.1);
+}
+
+@layer base {
+  @media (min-width: 1024px) {
+    html {
+      font-size: 106.25%;
+    }
+  }
+
+  body {
+    background: var(--canvas);
+    color: var(--ink);
+    font-size: 0.875rem;
+    line-height: 1.5;
+  }
+
+  html,
+  body {
+    overflow-x: clip;
+  }
+
+  ::selection {
+    background: var(--accent-soft);
+    color: var(--ink);
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    html {
+      scroll-behavior: smooth;
+    }
+  }
+
+  html {
+    accent-color: var(--accent);
+    caret-color: var(--accent);
+    scrollbar-color: var(--line-strong) transparent;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+
+  p,
+  li {
+    text-wrap: pretty;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@keyframes float {
+  50% {
+    transform: translateY(-8px);
+  }
+}
+
+@keyframes fill {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
+
+@layer components {
+  .airmail-edge {
+    background: repeating-linear-gradient(
+      -45deg,
+      var(--pop) 0 10px,
+      transparent 10px 16px,
+      var(--accent) 16px 26px,
+      transparent 26px 32px
+    );
+  }
+
+  .display {
+    font-family: var(--font-display);
+    font-variation-settings: "opsz" 96;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+  }
+
+  .paper-hero {
+    background: url("/postmark/hero.svg") top center / max(100%, 90rem) auto no-repeat;
+  }
+
+  .paper-auth {
+    background: url("/postmark/auth.svg") center / cover no-repeat;
+  }
+
+  @media (max-width: 1023px) {
+    .paper-hero,
+    .paper-auth {
+      background: url("/postmark/phone.svg") top right / 26rem auto no-repeat;
+    }
+  }
+
+  [data-theme="dark"] .paper-hero {
+    background-image: url("/postmark/hero-dark.svg");
+  }
+
+  [data-theme="dark"] .paper-auth {
+    background-image: url("/postmark/auth-dark.svg");
+  }
+
+  @media (max-width: 1023px) {
+    [data-theme="dark"] :is(.paper-hero, .paper-auth) {
+      background-image: url("/postmark/phone-dark.svg");
+    }
+  }
+}
+
+/* Theme switch: the new theme grows as a circle from the toggle (ThemeToggle drives the clip). */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
