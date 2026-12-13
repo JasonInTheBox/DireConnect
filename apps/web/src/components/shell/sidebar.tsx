@@ -1,7 +1,9 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { apiFetch } from "@/lib/apiClient";
 import { cn } from "@/lib/cn";
 import { getBusinessIdFromPath, isNavActive } from "@/lib/navigation";
 import { Icon, type IconName } from "@/components/ui/icons";
@@ -12,7 +14,7 @@ import { useLogout } from "./use-logout";
 import { BrandMark } from "@/components/ui/brand";
 import { ThemeToggle } from "@/components/ui/theme-toggle";
 
-type NavEntry = { href: string; label: string; icon: IconName; exact?: boolean };
+type NavEntry = { href: string; label: string; icon: IconName; exact?: boolean; badge?: number };
 
 function NavGroup({
   heading,
@@ -54,7 +56,22 @@ function NavGroup({
             )}
           >
             <Icon name={entry.icon} />
-            {collapsed ? null : <span className="truncate">{entry.label}</span>}
+            {collapsed ? null : (
+              <span className="flex flex-1 items-center justify-between gap-2 truncate">
+                <span className="truncate">{entry.label}</span>
+                {entry.badge && entry.badge > 0 ? (
+                  <span className="rounded-full bg-pop px-1.5 py-0.5 font-mono text-[10px] font-semibold leading-none text-pop-ink">
+                    {entry.badge > 99 ? "99+" : entry.badge}
+                  </span>
+                ) : null}
+              </span>
+            )}
+            {collapsed && entry.badge && entry.badge > 0 ? (
+              <span
+                aria-label={`${entry.badge} unread`}
+                className="absolute right-2 top-2 h-2 w-2 rounded-full bg-pop"
+              />
+            ) : null}
           </Link>
         );
       })}
@@ -77,12 +94,37 @@ export function Sidebar({
 
   const businessId = getBusinessIdFromPath(pathname);
   const business = businesses.find((candidate) => candidate.id === businessId) ?? null;
+  const [unreadNotifications, setUnreadNotifications] = useState(0);
+
+  useEffect(() => {
+    if (!business?.id) {
+      setUnreadNotifications(0);
+      return;
+    }
+    let active = true;
+    apiFetch<{ unreadCount: number }>(`/api/businesses/${business.id}/notifications`)
+      .then((data) => {
+        if (active) setUnreadNotifications(data.unreadCount ?? 0);
+      })
+      .catch(() => {
+        // Non-blocking badge fetch
+      });
+    return () => {
+      active = false;
+    };
+  }, [business?.id, pathname]);
 
   const businessEntries: NavEntry[] = business
     ? [
         { href: `/businesses/${business.id}/dashboard`, label: "Dashboard", icon: "dashboard" },
         { href: `/businesses/${business.id}/customers`, label: "Customers", icon: "users" },
         { href: `/businesses/${business.id}/campaigns`, label: "Campaigns", icon: "send" },
+        {
+          href: `/businesses/${business.id}/loyalty`,
+          label: "Loyalty",
+          icon: "star",
+          badge: unreadNotifications,
+        },
       ]
     : [];
 
