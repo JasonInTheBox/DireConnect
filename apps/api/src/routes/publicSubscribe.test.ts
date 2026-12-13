@@ -8,6 +8,7 @@ const mocks = {
   customerFindFirst: vi.fn(),
   customerCreate: vi.fn(),
   customerUpdate: vi.fn(),
+  notificationCreate: vi.fn(),
 };
 
 function createTestApp() {
@@ -21,6 +22,9 @@ function createTestApp() {
         findFirst: mocks.customerFindFirst,
         create: mocks.customerCreate,
         update: mocks.customerUpdate,
+      },
+      businessNotification: {
+        create: mocks.notificationCreate,
       },
     } as any),
   );
@@ -78,6 +82,15 @@ describe("public subscribe routes", () => {
         emailOptIn: true,
         unsubscribedAt: null,
         tags: ["Web signup"],
+      }),
+      select: { id: true },
+    });
+    expect(mocks.notificationCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        ownerId: "u1",
+        businessId: "b1",
+        customerId: "c1",
+        type: "CUSTOMER_ENROLLED",
       }),
     });
   });
