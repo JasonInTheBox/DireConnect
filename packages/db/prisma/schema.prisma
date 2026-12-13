@@ -16,6 +16,8 @@ model Customer {
   id         String   @id @default(uuid())
   ownerId    String
   businessId String
+  /// Linked Supabase Auth user ID once the customer verifies their email in the customer portal.
+  userId     String?
 
   business   Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
 
@@ -32,29 +34,54 @@ model Customer {
   unsubscribedAt  DateTime?
   unsubscribeToken  String? @unique
 
+  pointTransactions PointTransaction[]
+  redemptions       RewardRedemption[]
+
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
 
   @@index([ownerId])
   @@index([businessId])
+  @@index([userId])
+  @@index([email])
   @@unique([id, ownerId])
 }
 
-model Business {
-  id          String   @id @default(uuid())
-  ownerId     String
-  name        String
-  description String?
-  email       String?
-  phone       String?
-  website     String?
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+enum BusinessVerificationStatus {
+  PENDING
+  VERIFIED
+  REJECTED
+}
 
-  customers   Customer[]
-  campaigns   Campaign[]
+model Business {
+  id                 String                     @id @default(uuid())
+  ownerId            String
+  name               String
+  description        String?
+  category           String?
+  location           String?
+  isPublic           Boolean                    @default(true)
+  verificationStatus BusinessVerificationStatus @default(PENDING)
+  verifiedAt         DateTime?
+  verifiedBy         String?
+  rejectionReason    String?
+  email              String?
+  phone              String?
+  website            String?
+  createdAt          DateTime                   @default(now())
+  updatedAt          DateTime                   @updatedAt
+
+  customers         Customer[]
+  campaigns         Campaign[]
+  rewards           Reward[]
+  pointTransactions PointTransaction[]
+  redemptions       RewardRedemption[]
+  notifications     BusinessNotification[]
 
   @@index([ownerId])
+  @@index([isPublic, verificationStatus, name])
+  @@index([verificationStatus])
+  @@index([category])
   @@unique([id, ownerId])
 }
 
@@ -162,4 +189,120 @@ enum MessageStatus {
   PENDING
   SENT
   FAILED
+}
+
+model Reward {
+  id             String   @id @default(uuid())
+  ownerId        String
+  businessId     String
+
+  business       Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
+  title          String
+  description    String?
+  pointsRequired Int
+  isActive       Boolean  @default(true)
+
+  redemptions    RewardRedemption[]
+
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([ownerId])
+  @@index([businessId])
+  @@index([businessId, isActive])
+}
+
+enum PointTransactionType {
+  EARN
+  REDEEM
+  ADJUST
+}
+
+model PointTransaction {
+  id          String               @id @default(uuid())
+  ownerId     String
+  businessId  String
+  customerId  String
+
+  business    Business             @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  customer    Customer             @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  /// Signed point delta: positive for EARN, negative for REDEEM, non-zero for ADJUST.
+  points      Int
+  type        PointTransactionType
+  reason      String
+
+  createdAt   DateTime             @default(now())
+
+  @@index([ownerId])
+  @@index([businessId])
+  @@index([customerId])
+  @@index([customerId, createdAt])
+}
+
+enum BusinessNotificationType {
+  CUSTOMER_ENROLLED
+  REWARD_CLAIMED
+}
+
+enum RewardRedemptionStatus {
+  PENDING
+  FULFILLED
+  CANCELLED
+}
+
+model RewardRedemption {
+  id          String                 @id @default(uuid())
+  ownerId     String
+  businessId  String
+  customerId  String
+  rewardId    String
+
+  claimCode   String                 @unique
+  pointsCost  Int
+  status      RewardRedemptionStatus @default(PENDING)
+  fulfilledAt DateTime?
+  cancelledAt DateTime?
+
+  business    Business               @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  customer    Customer               @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  reward      Reward                 @relation(fields: [rewardId], references: [id], onDelete: Cascade)
+
+  createdAt   DateTime               @default(now())
+
+  @@index([ownerId])
+  @@index([businessId, status])
+  @@index([customerId, status])
+}
+
+model BusinessNotification {
+  id          String                   @id @default(uuid())
+  ownerId     String
+  businessId  String
+  customerId  String?
+
+  business    Business                 @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
+  type        BusinessNotificationType
+  message     String
+  readAt      DateTime?
+
+  createdAt   DateTime                 @default(now())
+
+  @@index([ownerId, readAt])
+  @@index([businessId, createdAt])
+}
+
+model AdminAuditLog {
+  id         String   @id @default(uuid())
+  actor      String
+  action     String
+  targetType String
+  targetId   String
+  details    String?
+  createdAt  DateTime @default(now())
+
+  @@index([targetType, targetId])
+  @@index([createdAt])
 }
