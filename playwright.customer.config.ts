@@ -20,7 +20,7 @@ export default defineConfig({
   },
   webServer: {
     command: `npm run dev -w apps/customer -- --hostname 127.0.0.1 --port ${port}`,
-    url: `${baseURL}/explore`,
+    url: `${baseURL}/customer/explore`,
     reuseExistingServer: !process.env.CI && !process.env.PLAYWRIGHT_CUSTOMER_PORT,
     timeout: 120_000,
     env: {

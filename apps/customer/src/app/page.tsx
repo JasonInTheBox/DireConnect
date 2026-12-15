@@ -12,6 +12,7 @@ import {
   type PortalEnrollmentSummary,
 } from "@/lib/portalApi";
 import { PortalHeader } from "@/components/PortalHeader";
+import { ColdStartNotice } from "@/components/ColdStartNotice";
 import { SubscriptionToggle } from "@/components/SubscriptionToggle";
 
 export default function EnrolledBusinessesPage() {
@@ -23,6 +24,7 @@ export default function EnrolledBusinessesPage() {
   const [error, setError] = useState<string | null>(null);
   const [needsVerification, setNeedsVerification] = useState(false);
   const [busyBusinessId, setBusyBusinessId] = useState<string | null>(null);
+  const [bulkUnsubBusy, setBulkUnsubBusy] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
 
   const loadEnrollments = useCallback(
@@ -118,6 +120,46 @@ export default function EnrolledBusinessesPage() {
     }
   }
 
+  async function handleUnsubscribeAll() {
+    if (!token) return;
+    const activeSubs = enrollments.filter((e) => e.emailOptIn);
+    if (activeSubs.length === 0) return;
+
+    setBulkUnsubBusy(true);
+    setError(null);
+    setFeedback(null);
+
+    try {
+      const results = await Promise.all(
+        activeSubs.map((e) => updateEnrollmentSubscription(token, e.businessId, false)),
+      );
+      const byId = new Map(results.map((r) => [r.businessId, r]));
+      setEnrollments((prev) =>
+        prev.map((item) => {
+          const updated = byId.get(item.businessId);
+          return updated
+            ? {
+                ...item,
+                emailOptIn: updated.emailOptIn,
+                unsubscribedAt: updated.unsubscribedAt,
+              }
+            : item;
+        }),
+      );
+      setFeedback(
+        `Cancelled promotional emails from all ${activeSubs.length} subscribed businesses.`,
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Could not unsubscribe from all businesses.",
+      );
+    } finally {
+      setBulkUnsubBusy(false);
+    }
+  }
+
   const totalPoints = enrollments.reduce((sum, e) => sum + e.pointsBalance, 0);
   const activeEmailCount = enrollments.filter((e) => e.emailOptIn).length;
 
@@ -156,14 +198,26 @@ export default function EnrolledBusinessesPage() {
                 {formatPoints(totalPoints)}
               </p>
             </div>
-            <div className="rounded-[var(--radius-container)] border border-line bg-surface p-4 shadow-[var(--shadow-card)]">
-              <p className="text-xs font-medium text-muted">Active email subscriptions</p>
-              <p className="mt-1 font-mono text-2xl font-semibold text-ink">
-                {activeEmailCount}{" "}
-                <span className="text-sm font-normal text-muted">
-                  of {enrollments.length}
-                </span>
-              </p>
+            <div className="rounded-[var(--radius-container)] border border-line bg-surface p-4 shadow-[var(--shadow-card)] flex items-end justify-between gap-2">
+              <div>
+                <p className="text-xs font-medium text-muted">Active email subscriptions</p>
+                <p className="mt-1 font-mono text-2xl font-semibold text-ink">
+                  {activeEmailCount}{" "}
+                  <span className="text-sm font-normal text-muted">
+                    of {enrollments.length}
+                  </span>
+                </p>
+              </div>
+              {activeEmailCount >= 2 && (
+                <button
+                  type="button"
+                  disabled={bulkUnsubBusy}
+                  onClick={handleUnsubscribeAll}
+                  className="rounded-[var(--radius-control)] border border-line-strong px-2.5 py-1 text-xs font-medium text-danger hover:bg-danger-soft disabled:opacity-50 cursor-pointer"
+                >
+                  {bulkUnsubBusy ? "Updating..." : "Unsubscribe all"}
+                </button>
+              )}
             </div>
           </section>
         )}
@@ -187,14 +241,17 @@ export default function EnrolledBusinessesPage() {
         )}
 
         {loading ? (
-          <div className="mt-8 grid grid-cols-1 gap-4 md:grid-cols-2">
-            {[1, 2].map((i) => (
-              <div
-                key={i}
-                className="h-48 animate-pulse rounded-[var(--radius-container)] border border-line bg-surface p-5"
-              />
-            ))}
-          </div>
+          <>
+            <ColdStartNotice loading={loading} />
+            <div className="mt-8 grid grid-cols-1 gap-4 md:grid-cols-2">
+              {[1, 2].map((i) => (
+                <div
+                  key={i}
+                  className="h-48 animate-pulse rounded-[var(--radius-container)] border border-line bg-surface p-5"
+                />
+              ))}
+            </div>
+          </>
         ) : needsVerification ? (
           <div className="mt-8 rounded-[var(--radius-container)] border border-warning/40 bg-warning-soft p-6">
             <h2 className="display text-xl text-ink">Verify your email address</h2>

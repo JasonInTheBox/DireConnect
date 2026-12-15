@@ -68,13 +68,19 @@ The free web service has a cold start and usage limits. Avoid paid add-ons, pers
 4. In Supabase Auth settings, update the Site URL and allowed redirect URLs to include the Vercel deployment origin. Keep any localhost callback needed for local development.
 5. Redeploy the frontend after changing environment variables.
 
-### Deploy the customer portal (`apps/customer`)
+### Deploy the customer portal (`apps/customer`) on the same domain (Next.js Multi-Zones)
+
+`apps/customer` is configured with `basePath: "/customer"` and proxied under your primary domain via `apps/web/next.config.ts` so both portals share one domain (`https://direconnect.app/business/login` and `https://direconnect.app/customer/login` / `https://direconnect.app/customer/explore`):
 
 1. Import the same repository into a second Vercel project and set its Root Directory to `apps/customer`.
-2. Configure `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_SUPABASE_URL`, and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`.
-3. Add the customer portal's Vercel origin to Render's comma-separated `CLIENT_URL` env var and to Supabase Auth's allowed redirect URLs.
-4. Set `NEXT_PUBLIC_CUSTOMER_PORTAL_URL` on the business `apps/web` Vercel project to the customer portal's public origin so counter QR posters point directly at `/explore/<businessId>`.
-5. Keep Supabase's "Allow new users to sign up" toggle enabled when you want customers to self-register freely, and verify new businesses via `npm run admin -- businesses verify <businessId>`.
+2. Configure `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_SUPABASE_URL`, and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` on the `apps/customer` Vercel project, then deploy it and copy its `*.vercel.app` URL (for example `https://direconnect-customer.vercel.app`).
+3. On your primary `apps/web` Vercel project, set the server-side env var:
+   ```env
+   CUSTOMER_PORTAL_ORIGIN=https://direconnect-customer.vercel.app
+   ```
+   and redeploy `apps/web`. Requests to `https://direconnect.app/customer/*` are now served seamlessly on the same origin—no extra CORS origin is required in Render's `CLIENT_URL`!
+4. In Supabase Auth → **URL Configuration → Redirect URLs**, ensure `https://direconnect.app/**` (and `http://localhost:3000/**` for local dev) is listed, and enable **"Allow new users to sign up"** when you want customers to self-register freely.
+5. Verify new businesses via `npm run admin -- businesses verify <businessId>`.
 
 Vercel Hobby is only suitable when the project remains personal and non-commercial. The official terms reserve the right to change or disable Hobby services. [Vercel Hobby plan](https://vercel.com/docs/plans/hobby)
 

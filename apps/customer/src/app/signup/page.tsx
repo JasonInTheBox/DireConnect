@@ -32,7 +32,7 @@ export default function SignupPage() {
             account_role: "customer",
           },
           emailRedirectTo:
-            typeof window !== "undefined" ? `${window.location.origin}/` : undefined,
+            typeof window !== "undefined" ? `${window.location.origin}/customer` : undefined,
         },
       });
 
