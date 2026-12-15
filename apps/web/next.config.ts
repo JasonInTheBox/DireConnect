@@ -47,9 +47,20 @@ const securityHeaders = [
   { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(), payment=()" },
 ];
 
-const customerPortalOrigin = (
-  process.env.CUSTOMER_PORTAL_ORIGIN || (isDev ? "http://localhost:3001" : "")
-).replace(/\/+$/, "");
+function normalizePortalOrigin(raw: string | undefined): string {
+  const trimmed = (raw ?? "").trim();
+  if (!trimmed) return "";
+  const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    return new URL(withScheme).origin;
+  } catch {
+    return "";
+  }
+}
+
+const customerPortalOrigin = normalizePortalOrigin(
+  process.env.CUSTOMER_PORTAL_ORIGIN || (isDev ? "http://localhost:3001" : ""),
+);
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,

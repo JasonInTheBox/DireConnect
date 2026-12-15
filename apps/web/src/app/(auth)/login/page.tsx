@@ -87,21 +87,35 @@ export default function LoginPage() {
       title="Log in"
       subtitle="Log in to your businesses and campaigns."
       footer={
-        signupStatus === "closed" ? (
-          <>
-            No account yet?{" "}
-            <a href={INVITE_MAILTO} className="font-medium text-accent underline underline-offset-4">
-              Ask for an invite
+        <div className="space-y-2">
+          {signupStatus === "closed" ? (
+            <p>
+              No account yet?{" "}
+              <a
+                href={INVITE_MAILTO}
+                className="font-medium text-accent underline underline-offset-4"
+              >
+                Ask for an invite
+              </a>
+            </p>
+          ) : signupStatus === "open" ? (
+            <p>
+              Don’t have an account?{" "}
+              <Link href="/signup" className="font-medium text-accent hover:underline">
+                Sign up
+              </Link>
+            </p>
+          ) : null}
+          <p>
+            Are you a customer?{" "}
+            <a
+              href="/customer/login"
+              className="font-medium text-accent underline underline-offset-4 hover:text-pop"
+            >
+              Log in here
             </a>
-          </>
-        ) : signupStatus === "open" ? (
-          <>
-            Don’t have an account?{" "}
-            <Link href="/signup" className="font-medium text-accent hover:underline">
-              Sign up
-            </Link>
-          </>
-        ) : null
+          </p>
+        </div>
       }
     >
       <form onSubmit={handleLogin} noValidate className="space-y-4">

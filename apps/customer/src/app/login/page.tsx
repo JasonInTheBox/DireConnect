@@ -134,6 +134,15 @@ function LoginForm() {
               Browse the public business directory →
             </Link>
           </p>
+          <p className="mt-2 text-center text-xs text-muted">
+            Are you a business owner?{" "}
+            <a
+              href="/business/login"
+              className="font-medium text-ink underline decoration-line-strong underline-offset-4 hover:text-pop"
+            >
+              Log in here
+            </a>
+          </p>
         </div>
       </main>
     </div>
