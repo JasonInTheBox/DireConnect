@@ -102,10 +102,13 @@ export default function BusinessLoyaltyPage() {
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
 
-  const customerPortalOrigin = (
-    process.env.NEXT_PUBLIC_CUSTOMER_PORTAL_URL || "http://localhost:3001"
+  const customerPortalBase = (
+    process.env.NEXT_PUBLIC_CUSTOMER_PORTAL_URL ||
+    (typeof window !== "undefined"
+      ? `${window.location.origin}/customer`
+      : "http://localhost:3000/customer")
   ).replace(/\/+$/, "");
-  const enrollUrl = businessId ? `${customerPortalOrigin}/explore/${businessId}` : "";
+  const enrollUrl = businessId ? `${customerPortalBase}/explore/${businessId}` : "";
 
   const loadAll = useCallback(async () => {
     if (!businessId) return;

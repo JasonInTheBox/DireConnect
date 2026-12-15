@@ -198,31 +198,31 @@
   }
 
   .paper-hero {
-    background: url("/postmark/hero.svg") top center / max(100%, 90rem) auto no-repeat;
+    background: url("/customer/postmark/hero.svg") top center / max(100%, 90rem) auto no-repeat;
   }
 
   .paper-auth {
-    background: url("/postmark/auth.svg") center / cover no-repeat;
+    background: url("/customer/postmark/auth.svg") center / cover no-repeat;
   }
 
   @media (max-width: 1023px) {
     .paper-hero,
     .paper-auth {
-      background: url("/postmark/phone.svg") top right / 26rem auto no-repeat;
+      background: url("/customer/postmark/phone.svg") top right / 26rem auto no-repeat;
     }
   }
 
   [data-theme="dark"] .paper-hero {
-    background-image: url("/postmark/hero-dark.svg");
+    background-image: url("/customer/postmark/hero-dark.svg");
   }
 
   [data-theme="dark"] .paper-auth {
-    background-image: url("/postmark/auth-dark.svg");
+    background-image: url("/customer/postmark/auth-dark.svg");
   }
 
   @media (max-width: 1023px) {
     [data-theme="dark"] :is(.paper-hero, .paper-auth) {
-      background-image: url("/postmark/phone-dark.svg");
+      background-image: url("/customer/postmark/phone-dark.svg");
     }
   }
 }

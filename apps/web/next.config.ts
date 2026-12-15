@@ -47,10 +47,36 @@ const securityHeaders = [
   { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(), payment=()" },
 ];
 
+const customerPortalOrigin = (
+  process.env.CUSTOMER_PORTAL_ORIGIN || (isDev ? "http://localhost:3001" : "")
+).replace(/\/+$/, "");
+
 const nextConfig: NextConfig = {
   poweredByHeader: false,
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
+  },
+  async redirects() {
+    return [
+      { source: "/business", destination: "/businesses", permanent: false },
+      { source: "/business/login", destination: "/login", permanent: false },
+      { source: "/business/signup", destination: "/signup", permanent: false },
+    ];
+  },
+  async rewrites() {
+    if (!customerPortalOrigin) {
+      return [];
+    }
+    return [
+      {
+        source: "/customer",
+        destination: `${customerPortalOrigin}/customer`,
+      },
+      {
+        source: "/customer/:path*",
+        destination: `${customerPortalOrigin}/customer/:path*`,
+      },
+    ];
   },
 };
 

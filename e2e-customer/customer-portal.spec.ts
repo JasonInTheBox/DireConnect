@@ -90,7 +90,7 @@ test.describe("Customer Portal & Public Directory", () => {
       });
     });
 
-    await page.goto("/explore");
+    await page.goto("/customer/explore");
     await expect(page.getByRole("heading", { name: "Explore Local Businesses" })).toBeVisible();
     await expect(page.getByText("Corner Bakery")).toBeVisible();
     await expect(page.getByText("Free Espresso")).toBeVisible();
@@ -254,7 +254,7 @@ test.describe("Customer Portal & Public Directory", () => {
       },
     );
 
-    await page.goto("/");
+    await page.goto("/customer");
     await expect(page.getByRole("heading", { name: "Enrolled Businesses" })).toBeVisible();
     await expect(page.getByText("Corner Bakery")).toBeVisible();
 
