@@ -13,7 +13,16 @@ import { FormError } from "@/components/ui/state";
 import { useToast } from "@/components/ui/toast";
 import { useBusinesses } from "./businesses-provider";
 
-const FIELDS = ["name", "description", "email", "phone", "website"] as const;
+const FIELDS = [
+  "name",
+  "description",
+  "category",
+  "location",
+  "isPublic",
+  "email",
+  "phone",
+  "website",
+] as const;
 
 type BusinessFormDialogProps = {
   open: boolean;
@@ -55,7 +64,7 @@ function BusinessForm({
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  function update(field: keyof BusinessFormValues) {
+  function update(field: Exclude<keyof BusinessFormValues, "isPublic">) {
     return (event: { target: { value: string } }) =>
       setValues((previous) => ({ ...previous, [field]: event.target.value }));
   }
@@ -136,6 +145,22 @@ function BusinessForm({
       />
       <div className="grid gap-4 sm:grid-cols-2">
         <TextField
+          label="Category"
+          placeholder="Coffee & Bakery, Dining, Retail..."
+          value={values.category}
+          onChange={update("category")}
+          error={errors.category}
+        />
+        <TextField
+          label="Location"
+          placeholder="Seattle, WA"
+          value={values.location}
+          onChange={update("location")}
+          error={errors.location}
+        />
+      </div>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <TextField
           label="Email"
           type="email"
           autoComplete="email"
@@ -160,6 +185,24 @@ function BusinessForm({
         onChange={update("website")}
         error={errors.website}
       />
+
+      <label className="flex items-start gap-2.5 rounded-control border border-line bg-canvas/60 px-3.5 py-2.5 text-sm text-ink cursor-pointer">
+        <input
+          type="checkbox"
+          checked={values.isPublic}
+          onChange={(event) =>
+            setValues((previous) => ({ ...previous, isPublic: event.target.checked }))
+          }
+          className="mt-0.5 h-4 w-4 rounded border-line-strong"
+        />
+        <span>
+          <span className="block font-medium text-ink">List in public directory</span>
+          <span className="block text-xs text-muted">
+            Allow customers to discover this business and its point rewards on the Explore
+            directory.
+          </span>
+        </span>
+      </label>
 
       {formError ? <FormError message={formError} /> : null}
 

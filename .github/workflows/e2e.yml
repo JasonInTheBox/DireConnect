@@ -36,8 +36,11 @@ jobs:
       - name: Install Playwright Chromium
         run: npx playwright install chromium --with-deps
 
-      - name: Run Playwright tests
+      - name: Run Playwright tests (business web)
         run: npm run test:e2e
+
+      - name: Run Playwright tests (customer portal)
+        run: npm run test:e2e:customer
 
       - name: Upload Playwright report
         if: always()

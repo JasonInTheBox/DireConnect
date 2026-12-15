@@ -1,8 +1,16 @@
+export type BusinessVerificationStatus = "PENDING" | "VERIFIED" | "REJECTED";
+
 export type Business = {
   id: string;
   ownerId: string;
   name: string;
   description?: string | null;
+  category?: string | null;
+  location?: string | null;
+  isPublic?: boolean;
+  verificationStatus?: BusinessVerificationStatus;
+  verifiedAt?: string | null;
+  rejectionReason?: string | null;
   email?: string | null;
   phone?: string | null;
   website?: string | null;

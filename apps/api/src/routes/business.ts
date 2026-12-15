@@ -57,13 +57,16 @@ export function createBusinessRouter(db: typeof prisma = prisma) {
     requireAuth,
     validate(createBusinessSchema),
     async (req: AuthenticatedRequest, res) => {
-      const { name, description, email, phone, website } = req.body;
+      const { name, description, category, location, isPublic, email, phone, website } = req.body;
 
       const business = await db.business.create({
         data: {
           ownerId: req.user!.id,
           name,
           description: description || null,
+          category: category || null,
+          location: location || null,
+          ...(typeof isPublic === "boolean" ? { isPublic } : {}),
           email: email || null,
           phone: phone || null,
           website: website || null,
@@ -273,7 +276,7 @@ export function createBusinessRouter(db: typeof prisma = prisma) {
       if (!businessId) {
         return res.status(400).json({ error: "Invalid business ID" });
       }
-      const { name, description, email, phone, website } = req.body;
+      const { name, description, category, location, isPublic, email, phone, website } = req.body;
 
       const result = await db.business.updateMany({
         where: {
@@ -283,6 +286,9 @@ export function createBusinessRouter(db: typeof prisma = prisma) {
         data: {
           name,
           description: description || null,
+          category: category || null,
+          location: location || null,
+          ...(typeof isPublic === "boolean" ? { isPublic } : {}),
           email: email || null,
           phone: phone || null,
           website: website || null,

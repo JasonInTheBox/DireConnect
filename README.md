@@ -14,13 +14,15 @@ DireConnect is a full-stack customer and email campaign management app for small
   - Audience preview snapshots, delivery logs (searchable/filterable), analytics with partial-failure visibility, and one-click retry for failed recipients
   - RFC 8058 one-click unsubscribe links and branded unsubscribe confirmation pages
 - **Safety & Reliability**: Rolling 24-hour per-account, per-platform, and per-recipient email quotas enforced via PostgreSQL advisory locks; production sender allowlist; `MESSAGE_MODE=fake` simulation for local dev and CI; SMS sending paused while preserving schema/consent data
+- **Customer Portal (`apps/customer`)**: Separate Next.js customer app (port `3001` locally) sharing the Postmark visual system — free customer sign-up with verified-email linking, enrolled businesses dashboard, two-way email campaign subscription toggles, per-business loyalty card & points balance, rewards catalog with progress bars, and points activity history
 - **Operations**: Sentry error reporting, GitHub Actions CI & Playwright E2E checks, and a `/api/keepalive` endpoint for free-tier services
 
 ## Architecture & Services
 
 | Concern | Service |
 | --- | --- |
-| Frontend (`apps/web`) | Next.js (App Router) on Vercel (Hobby plan: personal/non-commercial use) |
+| Business Frontend (`apps/web`) | Next.js (App Router) on Vercel (Hobby plan: personal/non-commercial use) |
+| Customer Frontend (`apps/customer`) | Next.js (App Router) on Vercel (separate project, port `3001` locally) |
 | API (`apps/api`) | Express 5 on Render Free web service |
 | Worker (`apps/worker`) | BullMQ worker running beside the API on Render Free |
 | Database & Auth (`packages/db`) | Supabase PostgreSQL + Auth + Prisma |
@@ -43,6 +45,7 @@ Copy and fill in the example environment files (keep `MESSAGE_MODE=fake` while d
 
 ```text
 apps/web/.env.example       -> apps/web/.env.local
+apps/customer/.env.example  -> apps/customer/.env.local
 apps/api/.env.example       -> apps/api/.env
 apps/worker/.env.example    -> apps/worker/.env
 packages/db/.env.example    -> packages/db/.env
@@ -60,11 +63,24 @@ Run each app in its own terminal:
 
 ```bash
 npm run dev:web
+npm run dev:customer
 npm run dev:api
 npm run dev:worker
 ```
 
 `npm run process:campaigns` is retained as a worker CLI alias and listens to the same BullMQ queue. Set `MESSAGE_MODE=resend` only after reviewing the exact campaign and recipients and intentionally enabling live delivery.
+
+## Backend Verification Terminal (`npm run admin`)
+
+Businesses default to `verificationStatus = PENDING` and only appear in the public `/explore` directory once verified via the local backend CLI (no public admin HTTP endpoints):
+
+```bash
+npm run admin -- businesses pending
+npm run admin -- businesses verify <businessId>
+npm run admin -- businesses reject <businessId> --reason "Missing website details"
+npm run admin -- owners inspect <ownerId>
+npm run admin -- audit
+```
 
 ## Checks
 

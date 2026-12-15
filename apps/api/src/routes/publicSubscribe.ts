@@ -96,7 +96,7 @@ export function createPublicSubscribeRouter(db: typeof prisma = prisma) {
       });
     }
 
-    await db.customer.create({
+    const created = await db.customer.create({
       data: {
         ownerId: business.ownerId,
         businessId: business.id,
@@ -108,6 +108,18 @@ export function createPublicSubscribeRouter(db: typeof prisma = prisma) {
         unsubscribedAt: null,
         unsubscribeToken: crypto.randomUUID(),
         tags: ["Web signup"],
+      },
+      select: { id: true },
+    });
+
+    const displayName = [firstName, lastName].filter(Boolean).join(" ");
+    await db.businessNotification.create({
+      data: {
+        ownerId: business.ownerId,
+        businessId: business.id,
+        customerId: created.id,
+        type: "CUSTOMER_ENROLLED",
+        message: `${displayName} (${email}) signed up for ${business.name}.`,
       },
     });
 

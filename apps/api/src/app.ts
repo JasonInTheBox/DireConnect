@@ -9,6 +9,9 @@ import { unsubscribeRouter } from "./routes/unsubscribe.js";
 import { keepaliveRouter } from "./routes/keepalive.js";
 import { resendWebhookRouter } from "./routes/webhooks.js";
 import { publicSubscribeRouter } from "./routes/publicSubscribe.js";
+import { portalRouter } from "./routes/portal.js";
+import { loyaltyRouter } from "./routes/loyalty.js";
+import { directoryRouter } from "./routes/directory.js";
 import { initSentry, Sentry } from "./lib/sentry.js";
 
 initSentry();
@@ -26,7 +29,9 @@ const allowedOrigins = new Set([
     .split(",")
     .map((origin) => origin.trim().replace(/\/+$/, ""))
     .filter(Boolean),
-  ...(process.env.NODE_ENV === "production" ? [] : ["http://localhost:3000"]),
+  ...(process.env.NODE_ENV === "production"
+    ? []
+    : ["http://localhost:3000", "http://localhost:3001"]),
 ]);
 
 app.use(
@@ -58,7 +63,20 @@ const apiLimiter = rateLimit({
   standardHeaders: "draft-8",
   legacyHeaders: false,
 });
-// Unsubscribe links are public, so they get a tighter budget against token guessing.
+// Public directory runs ILIKE searches across business profiles; keep a tighter budget.
+const directoryLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 60,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+});
+// Prevent mass-enrollment spam across businesses.
+const enrollmentLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 20,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+});
 const unsubscribeLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 30,
@@ -82,8 +100,12 @@ app.use("/api/keepalive", keepaliveRouter);
 app.use("/api/businesses", businessRouter);
 app.use("/api/businesses/:businessId/customers", customerRouter);
 app.use("/api/businesses/:businessId/campaigns", campaignRouter);
+app.use("/api/businesses/:businessId", loyaltyRouter);
 app.use("/api/unsubscribe", unsubscribeLimiter, unsubscribeRouter);
 app.use("/api/public/businesses", unsubscribeLimiter, publicSubscribeRouter);
+app.use("/api/directory", directoryLimiter, directoryRouter);
+app.post("/api/portal/enrollments/:businessId", enrollmentLimiter);
+app.use("/api/portal", portalRouter);
 
 // Convert body-parser client errors (malformed JSON, payload too large) to 4xx
 // before Sentry so invalid client input does not produce 500s or error noise.

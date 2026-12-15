@@ -1,4 +1,4 @@
-export const BUSINESS_SECTIONS = ["dashboard", "customers", "campaigns"] as const;
+export const BUSINESS_SECTIONS = ["dashboard", "customers", "campaigns", "loyalty"] as const;
 
 function segmentsOf(pathname: string): string[] {
   return pathname.split("?")[0].split("/").filter(Boolean);
