@@ -15,6 +15,7 @@ import {
   type PortalEnrollmentDetail,
 } from "@/lib/portalApi";
 import { PortalHeader } from "@/components/PortalHeader";
+import { ColdStartNotice } from "@/components/ColdStartNotice";
 import { SubscriptionToggle } from "@/components/SubscriptionToggle";
 
 export default function BusinessDetailPage() {
@@ -29,6 +30,7 @@ export default function BusinessDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [subBusy, setSubBusy] = useState(false);
   const [claimBusyId, setClaimBusyId] = useState<string | null>(null);
+  const [copiedCodeId, setCopiedCodeId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
 
   const loadDetail = useCallback(
@@ -182,6 +184,16 @@ export default function BusinessDetailPage() {
     }
   }
 
+  async function handleCopyCode(claimId: string, claimCode: string) {
+    try {
+      await navigator.clipboard.writeText(claimCode);
+      setCopiedCodeId(claimId);
+      setTimeout(() => setCopiedCodeId((curr) => (curr === claimId ? null : curr)), 2000);
+    } catch {
+      setError("Could not copy claim code.");
+    }
+  }
+
   const nextReward = detail?.rewards.find((r) => r.pointsRequired > detail.pointsBalance);
 
   return (
@@ -216,10 +228,13 @@ export default function BusinessDetailPage() {
         )}
 
         {loading ? (
-          <div className="mt-6 space-y-5">
-            <div className="h-44 animate-pulse rounded-[var(--radius-container)] bg-sunken" />
-            <div className="h-60 animate-pulse rounded-[var(--radius-container)] bg-surface border border-line" />
-          </div>
+          <>
+            <ColdStartNotice loading={loading} />
+            <div className="mt-6 space-y-5">
+              <div className="h-44 animate-pulse rounded-[var(--radius-container)] bg-sunken" />
+              <div className="h-60 animate-pulse rounded-[var(--radius-container)] bg-surface border border-line" />
+            </div>
+          </>
         ) : detail ? (
           <div className="mt-5 space-y-6">
             {/* Postmark Loyalty Card */}
@@ -335,14 +350,23 @@ export default function BusinessDetailPage() {
                           {claim.claimCode}
                         </p>
                       </div>
-                      <button
-                        type="button"
-                        disabled={claimBusyId === claim.id}
-                        onClick={() => handleCancelClaim(claim.id, claim.pointsCost)}
-                        className="rounded-[var(--radius-control)] border border-line px-2.5 py-1.5 text-xs font-medium text-muted hover:bg-sunken hover:text-ink disabled:opacity-50 cursor-pointer"
-                      >
-                        {claimBusyId === claim.id ? "..." : "Cancel"}
-                      </button>
+                      <div className="flex shrink-0 items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleCopyCode(claim.id, claim.claimCode)}
+                          className="rounded-[var(--radius-control)] border border-line-strong bg-canvas px-2.5 py-1.5 text-xs font-medium text-ink hover:bg-sunken cursor-pointer"
+                        >
+                          {copiedCodeId === claim.id ? "Copied!" : "Copy"}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={claimBusyId === claim.id}
+                          onClick={() => handleCancelClaim(claim.id, claim.pointsCost)}
+                          className="rounded-[var(--radius-control)] border border-line px-2.5 py-1.5 text-xs font-medium text-muted hover:bg-sunken hover:text-ink disabled:opacity-50 cursor-pointer"
+                        >
+                          {claimBusyId === claim.id ? "..." : "Cancel"}
+                        </button>
+                      </div>
                     </li>
                   ))}
                 </ul>

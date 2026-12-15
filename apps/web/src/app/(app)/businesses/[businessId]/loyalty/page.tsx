@@ -5,6 +5,13 @@ import { useParams } from "next/navigation";
 import QRCode from "qrcode";
 import { apiFetch, ApiError } from "@/lib/apiClient";
 import { useBusinesses } from "@/components/shell/businesses-provider";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { PageContainer, PageHeader } from "@/components/ui/page-header";
+import { Panel } from "@/components/ui/panel";
+import { FormError } from "@/components/ui/state";
+import { useToast } from "@/components/ui/toast";
 
 interface RewardRecord {
   id: string;
@@ -61,6 +68,7 @@ export default function BusinessLoyaltyPage() {
   const params = useParams<{ businessId: string }>();
   const businessId = typeof params?.businessId === "string" ? params.businessId : "";
   const { businesses } = useBusinesses();
+  const toast = useToast();
   const currentBusiness = businesses.find((b) => b.id === businessId) ?? null;
 
   const [rewards, setRewards] = useState<RewardRecord[]>([]);
@@ -72,13 +80,13 @@ export default function BusinessLoyaltyPage() {
   const [busyRedemptionId, setBusyRedemptionId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [feedback, setFeedback] = useState<string | null>(null);
 
-  // Reward form state
+  // Reward form & delete confirm state
   const [rewardTitle, setRewardTitle] = useState("");
   const [rewardDescription, setRewardDescription] = useState("");
   const [rewardPoints, setRewardPoints] = useState("100");
   const [savingReward, setSavingReward] = useState(false);
+  const [rewardToDelete, setRewardToDelete] = useState<RewardRecord | null>(null);
 
   // Customer points state
   const [customerSearch, setCustomerSearch] = useState("");
@@ -196,7 +204,6 @@ export default function BusinessLoyaltyPage() {
   async function handleCreateReward(e: FormEvent) {
     e.preventDefault();
     setError(null);
-    setFeedback(null);
     setSavingReward(true);
 
     try {
@@ -218,7 +225,7 @@ export default function BusinessLoyaltyPage() {
       setRewardTitle("");
       setRewardDescription("");
       setRewardPoints("100");
-      setFeedback(`Added reward "${created.title}".`);
+      toast.success(`Added reward “${created.title}”`);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not create reward.");
     } finally {
@@ -237,29 +244,29 @@ export default function BusinessLoyaltyPage() {
         },
       );
       setRewards((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+      toast.success(
+        updated.isActive
+          ? `Activated “${updated.title}”`
+          : `Paused “${updated.title}”`,
+      );
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not update reward.");
     }
   }
 
-  async function handleDeleteReward(reward: RewardRecord) {
-    setError(null);
-    try {
-      await apiFetch(`/api/businesses/${businessId}/rewards/${reward.id}`, {
-        method: "DELETE",
-      });
-      setRewards((prev) => prev.filter((r) => r.id !== reward.id));
-      setFeedback(`Deleted reward "${reward.title}".`);
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Could not delete reward.");
-    }
+  async function handleConfirmDeleteReward() {
+    if (!rewardToDelete) return;
+    await apiFetch(`/api/businesses/${businessId}/rewards/${rewardToDelete.id}`, {
+      method: "DELETE",
+    });
+    setRewards((prev) => prev.filter((r) => r.id !== rewardToDelete.id));
+    toast.success(`Deleted reward “${rewardToDelete.title}”`);
   }
 
   async function handleRecordPoints(e: FormEvent) {
     e.preventDefault();
     if (!selectedCustomerId) return;
     setError(null);
-    setFeedback(null);
     setSavingTx(true);
 
     const parsed = Number(txPoints);
@@ -281,7 +288,9 @@ export default function BusinessLoyaltyPage() {
       setCustomerBalance(result.pointsBalance);
       setCustomerTransactions((prev) => [result.transaction, ...prev]);
       setTxReason("");
-      setFeedback(`Recorded ${signedPoints > 0 ? `+${signedPoints}` : signedPoints} points.`);
+      toast.success(
+        `Recorded ${signedPoints > 0 ? `+${signedPoints}` : signedPoints} pts`,
+      );
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not record points.");
     } finally {
@@ -289,109 +298,9 @@ export default function BusinessLoyaltyPage() {
     }
   }
 
-  async function handleMarkAllRead() {
-    setError(null);
-    try {
-      await apiFetch(`/api/businesses/${businessId}/notifications/read-all`, {
-        method: "POST",
-      });
-      const now = new Date().toISOString();
-      setNotifications((prev) => prev.map((n) => ({ ...n, readAt: n.readAt ?? now })));
-      setUnreadCount(0);
-    } catch (err) {
-      setError(
-        err instanceof ApiError ? err.message : "Could not mark notifications as read.",
-      );
-    }
-  }
-
-  async function handleFulfillCode(e: FormEvent) {
-    e.preventDefault();
-    const code = claimCodeInput.trim().toUpperCase();
-    if (!code) return;
-    setError(null);
-    setFeedback(null);
-    setBusyRedemptionId("code-input");
-
-    try {
-      const res = await apiFetch<{ redemption: { id: string; claimCode: string } }>(
-        `/api/businesses/${businessId}/redemptions/fulfill-code`,
-        { method: "POST", body: { claimCode: code } },
-      );
-      setRedemptions((prev) =>
-        prev.map((r) =>
-          r.id === res.redemption.id
-            ? { ...r, status: "FULFILLED", fulfilledAt: new Date().toISOString() }
-            : r,
-        ),
-      );
-      setClaimCodeInput("");
-      setFeedback(`Fulfilled claim code ${res.redemption.claimCode} and deducted points.`);
-      if (selectedCustomerId) {
-        loadCustomerPoints(selectedCustomerId);
-      }
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Could not fulfill claim code.");
-    } finally {
-      setBusyRedemptionId(null);
-    }
-  }
-
-  async function handleFulfillRedemption(redemption: RedemptionRecord) {
-    setError(null);
-    setFeedback(null);
-    setBusyRedemptionId(redemption.id);
-
-    try {
-      await apiFetch(`/api/businesses/${businessId}/redemptions/${redemption.id}/fulfill`, {
-        method: "POST",
-      });
-      setRedemptions((prev) =>
-        prev.map((r) =>
-          r.id === redemption.id
-            ? { ...r, status: "FULFILLED", fulfilledAt: new Date().toISOString() }
-            : r,
-        ),
-      );
-      setFeedback(`Fulfilled ${redemption.claimCode} (${redemption.reward.title}).`);
-      if (selectedCustomerId === redemption.customer.id) {
-        loadCustomerPoints(selectedCustomerId);
-      }
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Could not fulfill redemption.");
-    } finally {
-      setBusyRedemptionId(null);
-    }
-  }
-
-  async function handleCancelRedemption(redemption: RedemptionRecord) {
-    setError(null);
-    setFeedback(null);
-    setBusyRedemptionId(redemption.id);
-
-    try {
-      await apiFetch(`/api/businesses/${businessId}/redemptions/${redemption.id}/cancel`, {
-        method: "POST",
-      });
-      setRedemptions((prev) =>
-        prev.map((r) =>
-          r.id === redemption.id
-            ? { ...r, status: "CANCELLED", cancelledAt: new Date().toISOString() }
-            : r,
-        ),
-      );
-      setFeedback(`Cancelled claim ${redemption.claimCode}.`);
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Could not cancel redemption.");
-    } finally {
-      setBusyRedemptionId(null);
-    }
-  }
-
   async function handleQuickAward(points: number) {
     if (!selectedCustomerId) return;
     setError(null);
-    setFeedback(null);
     setSavingTx(true);
 
     try {
@@ -408,11 +317,108 @@ export default function BusinessLoyaltyPage() {
       });
       setCustomerBalance(result.pointsBalance);
       setCustomerTransactions((prev) => [result.transaction, ...prev]);
-      setFeedback(`Awarded +${points} points (new balance: ${result.pointsBalance} pts).`);
+      toast.success(`Awarded +${points} pts (balance: ${result.pointsBalance})`);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not award points.");
     } finally {
       setSavingTx(false);
+    }
+  }
+
+  async function handleMarkAllRead() {
+    setError(null);
+    try {
+      await apiFetch(`/api/businesses/${businessId}/notifications/read-all`, {
+        method: "POST",
+      });
+      const now = new Date().toISOString();
+      setNotifications((prev) => prev.map((n) => ({ ...n, readAt: n.readAt ?? now })));
+      setUnreadCount(0);
+      toast.success("Marked all notifications as read");
+    } catch (err) {
+      setError(
+        err instanceof ApiError ? err.message : "Could not mark notifications as read.",
+      );
+    }
+  }
+
+  async function handleFulfillCode(e: FormEvent) {
+    e.preventDefault();
+    const code = claimCodeInput.trim().toUpperCase();
+    if (!code) return;
+    setError(null);
+    setBusyRedemptionId("code-input");
+
+    try {
+      const res = await apiFetch<{ redemption: { id: string; claimCode: string } }>(
+        `/api/businesses/${businessId}/redemptions/fulfill-code`,
+        { method: "POST", body: { claimCode: code } },
+      );
+      setRedemptions((prev) =>
+        prev.map((r) =>
+          r.id === res.redemption.id
+            ? { ...r, status: "FULFILLED", fulfilledAt: new Date().toISOString() }
+            : r,
+        ),
+      );
+      setClaimCodeInput("");
+      toast.success(`Fulfilled ${res.redemption.claimCode} and deducted points`);
+      if (selectedCustomerId) {
+        loadCustomerPoints(selectedCustomerId);
+      }
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not fulfill claim code.");
+    } finally {
+      setBusyRedemptionId(null);
+    }
+  }
+
+  async function handleFulfillRedemption(redemption: RedemptionRecord) {
+    setError(null);
+    setBusyRedemptionId(redemption.id);
+
+    try {
+      await apiFetch(`/api/businesses/${businessId}/redemptions/${redemption.id}/fulfill`, {
+        method: "POST",
+      });
+      setRedemptions((prev) =>
+        prev.map((r) =>
+          r.id === redemption.id
+            ? { ...r, status: "FULFILLED", fulfilledAt: new Date().toISOString() }
+            : r,
+        ),
+      );
+      toast.success(`Fulfilled ${redemption.claimCode} (${redemption.reward.title})`);
+      if (selectedCustomerId === redemption.customer.id) {
+        loadCustomerPoints(selectedCustomerId);
+      }
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not fulfill redemption.");
+    } finally {
+      setBusyRedemptionId(null);
+    }
+  }
+
+  async function handleCancelRedemption(redemption: RedemptionRecord) {
+    setError(null);
+    setBusyRedemptionId(redemption.id);
+
+    try {
+      await apiFetch(`/api/businesses/${businessId}/redemptions/${redemption.id}/cancel`, {
+        method: "POST",
+      });
+      setRedemptions((prev) =>
+        prev.map((r) =>
+          r.id === redemption.id
+            ? { ...r, status: "CANCELLED", cancelledAt: new Date().toISOString() }
+            : r,
+        ),
+      );
+      toast.success(`Cancelled claim ${redemption.claimCode}`);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not cancel redemption.");
+    } finally {
+      setBusyRedemptionId(null);
     }
   }
 
@@ -421,6 +427,7 @@ export default function BusinessLoyaltyPage() {
     try {
       await navigator.clipboard.writeText(enrollUrl);
       setCopiedLink(true);
+      toast.success("Copied enrollment link");
       setTimeout(() => setCopiedLink(false), 2000);
     } catch {
       setError("Could not copy link to clipboard.");
@@ -429,82 +436,86 @@ export default function BusinessLoyaltyPage() {
 
   const pendingRedemptions = redemptions.filter((r) => r.status === "PENDING");
 
-  return (
-    <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6 space-y-6">
-      <div>
-        <p className="text-xs font-semibold uppercase tracking-wider text-pop">
-          Customer Loyalty
-        </p>
-        <h1 className="display mt-1 text-3xl text-ink">Rewards, Points &amp; Signups</h1>
-        <p className="mt-1 text-sm text-muted">
-          Define point rewards shown in the Customer Portal, award points after qualifying
-          customer actions, and review new signup notifications.
-        </p>
-      </div>
+  const verificationBadge = currentBusiness ? (
+    currentBusiness.verificationStatus === "VERIFIED" ? (
+      <Badge tone="success" icon="check">
+        Verified in Explore
+      </Badge>
+    ) : currentBusiness.verificationStatus === "REJECTED" ? (
+      <Badge tone="danger" icon="alert">
+        Verification needed
+      </Badge>
+    ) : (
+      <Badge tone="warning" icon="clock">
+        Pending verification
+      </Badge>
+    )
+  ) : null;
 
-      {currentBusiness && (
-        <div
-          className={`rounded-control border px-4 py-3 text-sm ${
-            currentBusiness.verificationStatus === "VERIFIED"
-              ? "border-success/30 bg-success-soft text-success"
-              : currentBusiness.verificationStatus === "REJECTED"
+  return (
+    <PageContainer>
+      <div className="print:hidden">
+        <PageHeader
+          title="Loyalty & Rewards"
+          description="Manage point rewards, verify in-store claim codes, award points at the counter, and review new signups."
+          breadcrumbs={[
+            { label: "Businesses", href: "/businesses" },
+            {
+              label: currentBusiness?.name ?? "Business",
+              href: `/businesses/${businessId}/dashboard`,
+            },
+            { label: "Loyalty" },
+          ]}
+          actions={verificationBadge}
+        />
+
+        {currentBusiness && currentBusiness.verificationStatus !== "VERIFIED" && (
+          <div
+            className={`mb-6 rounded-control border px-4 py-3 text-sm ${
+              currentBusiness.verificationStatus === "REJECTED"
                 ? "border-danger/30 bg-danger-soft text-danger"
                 : "border-warning/40 bg-warning-soft text-warning"
-          }`}
-        >
-          {currentBusiness.verificationStatus === "VERIFIED" ? (
-            <span>
-              <strong>Verified business</strong> — eligible for listing in the public
-              Explore directory{currentBusiness.isPublic === false ? " (currently hidden by your visibility setting)" : ""}.
-            </span>
-          ) : currentBusiness.verificationStatus === "REJECTED" ? (
-            <span>
-              <strong>Verification needs attention</strong>
-              {currentBusiness.rejectionReason
-                ? ` — ${currentBusiness.rejectionReason}`
-                : " — this business is hidden from the public Explore directory."}
-            </span>
-          ) : (
-            <span>
-              <strong>Pending verification</strong> — your business will appear in the
-              public Explore directory once verified by a DireConnect administrator.
-            </span>
-          )}
-        </div>
-      )}
+            }`}
+          >
+            {currentBusiness.verificationStatus === "REJECTED" ? (
+              <span>
+                <strong>Verification needs attention</strong>
+                {currentBusiness.rejectionReason
+                  ? ` — ${currentBusiness.rejectionReason}`
+                  : " — this business is hidden from the public Explore directory."}
+              </span>
+            ) : (
+              <span>
+                <strong>Pending verification</strong> — your business will appear in the
+                public Explore directory once verified by a DireConnect administrator.
+              </span>
+            )}
+          </div>
+        )}
 
-      {feedback && (
-        <div
-          role="status"
-          className="rounded-control border border-success/30 bg-success-soft px-4 py-3 text-sm text-success"
-        >
-          {feedback}
-        </div>
-      )}
-
-      {error && (
-        <div
-          role="alert"
-          className="rounded-control border border-danger/30 bg-danger-soft px-4 py-3 text-sm text-danger"
-        >
-          {error}
-        </div>
-      )}
+        {error ? (
+          <div className="mb-6">
+            <FormError message={error} />
+          </div>
+        ) : null}
+      </div>
 
       {loading ? (
-        <div className="h-48 animate-pulse rounded-container border border-line bg-surface" />
+        <div className="h-48 animate-pulse rounded-container border border-line bg-surface print:hidden" />
       ) : (
-        <>
-          {/* Claim Code Redemption Verification */}
-          <section className="rounded-container border border-line bg-surface p-5 shadow-card space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="display text-xl text-ink">In-Store Reward Claims</h2>
-                <p className="text-xs text-muted">
-                  Enter a customer&apos;s claim code or confirm a pending claim below to
-                  automatically deduct points.
-                </p>
-              </div>
+        <div className="space-y-6">
+          {/* In-Store Reward Claims */}
+          <Panel
+            id="loyalty-claims"
+            title="In-Store Reward Claims"
+            icon="check"
+            className="print:hidden"
+          >
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+              <p className="text-sm text-muted">
+                Enter a customer&apos;s claim code or confirm a pending claim below to
+                automatically deduct points.
+              </p>
               <form onSubmit={handleFulfillCode} className="flex items-center gap-2">
                 <input
                   type="text"
@@ -512,24 +523,25 @@ export default function BusinessLoyaltyPage() {
                   onChange={(e) => setClaimCodeInput(e.target.value)}
                   placeholder="DC-XXXXXX"
                   aria-label="Claim code"
-                  className="w-36 rounded-control border border-line-strong bg-canvas px-3 py-1.5 font-mono text-xs uppercase text-ink"
+                  className="h-9 w-36 rounded-control border border-line-strong bg-canvas px-3 font-mono text-xs uppercase text-ink"
                 />
-                <button
+                <Button
                   type="submit"
-                  disabled={busyRedemptionId === "code-input"}
-                  className="rounded-control bg-reward px-3 py-1.5 text-xs font-medium text-pop-ink hover:bg-reward-deep disabled:opacity-50 cursor-pointer"
+                  variant="primary"
+                  size="sm"
+                  loading={busyRedemptionId === "code-input"}
                 >
-                  {busyRedemptionId === "code-input" ? "Verifying..." : "Fulfill code"}
-                </button>
+                  Fulfill code
+                </Button>
               </form>
             </div>
 
             {pendingRedemptions.length === 0 ? (
-              <p className="text-sm text-muted">
+              <p className="mt-4 text-sm text-muted">
                 No pending customer reward claims right now.
               </p>
             ) : (
-              <ul className="divide-y divide-line">
+              <ul className="mt-4 divide-y divide-line">
                 {pendingRedemptions.map((item) => (
                   <li
                     key={item.id}
@@ -554,55 +566,55 @@ export default function BusinessLoyaltyPage() {
                       </p>
                     </div>
                     <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        disabled={busyRedemptionId === item.id}
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        loading={busyRedemptionId === item.id}
                         onClick={() => handleFulfillRedemption(item)}
-                        className="rounded-control bg-accent px-3 py-1.5 text-xs font-medium text-accent-ink hover:bg-accent-hover disabled:opacity-50 cursor-pointer"
                       >
                         Confirm &amp; deduct
-                      </button>
-                      <button
-                        type="button"
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
                         disabled={busyRedemptionId === item.id}
                         onClick={() => handleCancelRedemption(item)}
-                        className="rounded-control border border-line px-2.5 py-1.5 text-xs text-danger hover:bg-danger-soft disabled:opacity-50 cursor-pointer"
                       >
                         Cancel
-                      </button>
+                      </Button>
                     </div>
                   </li>
                 ))}
               </ul>
             )}
-          </section>
+          </Panel>
 
-          {/* Enrollment Notifications */}
-          <section className="rounded-container border border-line bg-surface p-5 shadow-card">
-            <div className="flex flex-wrap items-center justify-between gap-3">
+          {/* Enrollment & Claim Notifications */}
+          <Panel
+            id="loyalty-notifications"
+            title="Recent Activity & Signups"
+            icon="alert"
+            className="print:hidden"
+          >
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2">
-                <h2 className="display text-xl text-ink">Enrollment Notifications</h2>
-                {unreadCount > 0 && (
-                  <span className="rounded-full bg-pop px-2 py-0.5 font-mono text-xs font-semibold text-pop-ink">
-                    {unreadCount} new
-                  </span>
+                {unreadCount > 0 ? (
+                  <Badge tone="accent">{unreadCount} unread</Badge>
+                ) : (
+                  <span className="text-xs text-muted">All caught up</span>
                 )}
               </div>
               {unreadCount > 0 && (
-                <button
-                  type="button"
-                  onClick={handleMarkAllRead}
-                  className="rounded-control border border-line bg-surface px-3 py-1.5 text-xs font-medium text-ink hover:bg-sunken cursor-pointer"
-                >
+                <Button variant="secondary" size="sm" onClick={handleMarkAllRead}>
                   Mark all read
-                </button>
+                </Button>
               )}
             </div>
 
             {notifications.length === 0 ? (
               <p className="mt-3 text-sm text-muted">
-                No customer signup notifications yet. New enrollments will appear here
-                with 0 starting points.
+                No customer notifications yet. New enrollments and reward claims will
+                appear here.
               </p>
             ) : (
               <ul className="mt-3 divide-y divide-line">
@@ -629,17 +641,21 @@ export default function BusinessLoyaltyPage() {
                 ))}
               </ul>
             )}
-          </section>
+          </Panel>
 
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2 print:hidden">
             {/* Point Rewards Catalog */}
-            <section className="rounded-container border border-line bg-surface p-5 shadow-card space-y-4">
-              <h2 className="display text-xl text-ink">Point Rewards Catalog</h2>
-
-              <form onSubmit={handleCreateReward} className="space-y-3 rounded-control border border-line bg-canvas/60 p-4">
+            <Panel id="loyalty-rewards" title="Point Rewards Catalog" icon="star">
+              <form
+                onSubmit={handleCreateReward}
+                className="mt-4 space-y-3 rounded-control border border-line bg-canvas/60 p-4"
+              >
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                   <div className="sm:col-span-2">
-                    <label htmlFor="rewardTitle" className="block text-xs font-medium text-ink">
+                    <label
+                      htmlFor="rewardTitle"
+                      className="block text-xs font-medium text-ink"
+                    >
                       Reward title
                     </label>
                     <input
@@ -652,7 +668,10 @@ export default function BusinessLoyaltyPage() {
                     />
                   </div>
                   <div>
-                    <label htmlFor="rewardPoints" className="block text-xs font-medium text-ink">
+                    <label
+                      htmlFor="rewardPoints"
+                      className="block text-xs font-medium text-ink"
+                    >
                       Points
                     </label>
                     <input
@@ -667,7 +686,10 @@ export default function BusinessLoyaltyPage() {
                   </div>
                 </div>
                 <div>
-                  <label htmlFor="rewardDescription" className="block text-xs font-medium text-ink">
+                  <label
+                    htmlFor="rewardDescription"
+                    className="block text-xs font-medium text-ink"
+                  >
                     Description (optional)
                   </label>
                   <input
@@ -678,19 +700,15 @@ export default function BusinessLoyaltyPage() {
                     className="mt-1 block w-full rounded-control border border-line-strong bg-surface px-3 py-1.5 text-sm text-ink"
                   />
                 </div>
-                <button
-                  type="submit"
-                  disabled={savingReward}
-                  className="rounded-control bg-accent px-3.5 py-2 text-xs font-medium text-accent-ink hover:bg-accent-hover disabled:opacity-50 cursor-pointer"
-                >
-                  {savingReward ? "Adding..." : "Add reward"}
-                </button>
+                <Button type="submit" variant="primary" size="sm" loading={savingReward}>
+                  Add reward
+                </Button>
               </form>
 
               {rewards.length === 0 ? (
-                <p className="text-sm text-muted">No rewards configured yet.</p>
+                <p className="mt-4 text-sm text-muted">No rewards configured yet.</p>
               ) : (
-                <ul className="divide-y divide-line">
+                <ul className="mt-4 divide-y divide-line">
                   {rewards.map((reward) => (
                     <li
                       key={reward.id}
@@ -708,40 +726,41 @@ export default function BusinessLoyaltyPage() {
                         )}
                       </div>
                       <div className="flex shrink-0 items-center gap-2">
-                        <button
-                          type="button"
+                        <Button
+                          variant="secondary"
+                          size="sm"
                           onClick={() => handleToggleReward(reward)}
-                          className="rounded-control border border-line px-2.5 py-1 text-xs text-ink hover:bg-sunken cursor-pointer"
                         >
                           {reward.isActive ? "Active" : "Paused"}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteReward(reward)}
-                          className="rounded-control border border-line px-2.5 py-1 text-xs text-danger hover:bg-danger-soft cursor-pointer"
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setRewardToDelete(reward)}
                         >
                           Delete
-                        </button>
+                        </Button>
                       </div>
                     </li>
                   ))}
                 </ul>
               )}
-            </section>
+            </Panel>
 
             {/* Customer Points Ledger */}
-            <section className="rounded-container border border-line bg-surface p-5 shadow-card space-y-4">
-              <h2 className="display text-xl text-ink">Award or Adjust Points</h2>
-
+            <Panel id="loyalty-points" title="Award or Adjust Points" icon="users">
               {customers.length === 0 ? (
-                <p className="text-sm text-muted">
+                <p className="mt-4 text-sm text-muted">
                   Add or enroll customers before recording points.
                 </p>
               ) : (
-                <>
+                <div className="mt-4 space-y-4">
                   <div className="space-y-3">
                     <div>
-                      <label htmlFor="customerSearch" className="block text-xs font-medium text-ink">
+                      <label
+                        htmlFor="customerSearch"
+                        className="block text-xs font-medium text-ink"
+                      >
                         Find customer
                       </label>
                       <input
@@ -756,7 +775,10 @@ export default function BusinessLoyaltyPage() {
 
                     <div className="flex flex-wrap items-end justify-between gap-3">
                       <div className="flex-1 min-w-[200px]">
-                        <label htmlFor="customerSelect" className="block text-xs font-medium text-ink">
+                        <label
+                          htmlFor="customerSelect"
+                          className="block text-xs font-medium text-ink"
+                        >
                           Customer ({filteredCustomers.length})
                         </label>
                         <select
@@ -787,19 +809,18 @@ export default function BusinessLoyaltyPage() {
                       </div>
                     </div>
 
-                    {/* Quick Counter Award Bar */}
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-xs font-medium text-muted">Quick award:</span>
                       {[10, 25, 50, 100].map((pts) => (
-                        <button
+                        <Button
                           key={pts}
-                          type="button"
+                          variant="secondary"
+                          size="sm"
                           disabled={savingTx || !selectedCustomerId}
                           onClick={() => handleQuickAward(pts)}
-                          className="rounded-control border border-line-strong bg-surface px-2.5 py-1 font-mono text-xs font-semibold text-ink hover:bg-accent hover:text-accent-ink disabled:opacity-50 cursor-pointer transition"
                         >
                           +{pts} pts
-                        </button>
+                        </Button>
                       ))}
                     </div>
                   </div>
@@ -810,7 +831,10 @@ export default function BusinessLoyaltyPage() {
                   >
                     <div className="grid grid-cols-2 gap-3">
                       <div>
-                        <label htmlFor="txType" className="block text-xs font-medium text-ink">
+                        <label
+                          htmlFor="txType"
+                          className="block text-xs font-medium text-ink"
+                        >
                           Action
                         </label>
                         <select
@@ -827,7 +851,10 @@ export default function BusinessLoyaltyPage() {
                         </select>
                       </div>
                       <div>
-                        <label htmlFor="txPoints" className="block text-xs font-medium text-ink">
+                        <label
+                          htmlFor="txPoints"
+                          className="block text-xs font-medium text-ink"
+                        >
                           Points
                         </label>
                         <input
@@ -842,7 +869,10 @@ export default function BusinessLoyaltyPage() {
                     </div>
 
                     <div>
-                      <label htmlFor="txReason" className="block text-xs font-medium text-ink">
+                      <label
+                        htmlFor="txReason"
+                        className="block text-xs font-medium text-ink"
+                      >
                         Reason
                       </label>
                       <input
@@ -855,13 +885,9 @@ export default function BusinessLoyaltyPage() {
                       />
                     </div>
 
-                    <button
-                      type="submit"
-                      disabled={savingTx}
-                      className="rounded-control bg-accent px-3.5 py-2 text-xs font-medium text-accent-ink hover:bg-accent-hover disabled:opacity-50 cursor-pointer"
-                    >
-                      {savingTx ? "Saving..." : "Record points"}
-                    </button>
+                    <Button type="submit" variant="primary" size="sm" loading={savingTx}>
+                      Record points
+                    </Button>
                   </form>
 
                   {customerTransactions.length > 0 && (
@@ -888,15 +914,15 @@ export default function BusinessLoyaltyPage() {
                       ))}
                     </ul>
                   )}
-                </>
+                </div>
               )}
-            </section>
+            </Panel>
           </div>
 
-          {/* Counter Sign-Up QR Poster */}
-          <section className="rounded-container border border-line bg-surface p-5 sm:p-6 shadow-card">
-            <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
-              <div className="space-y-2 max-w-lg">
+          {/* Counter Sign-Up QR Poster (prints cleanly on its own!) */}
+          <section className="rounded-container border border-line bg-surface p-5 sm:p-6 shadow-card print:border-none print:shadow-none print:p-0">
+            <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between print:flex-col print:items-center print:text-center">
+              <div className="space-y-2 max-w-lg print:hidden">
                 <p className="text-xs font-semibold uppercase tracking-wider text-pop">
                   Counter Sign-Up Poster
                 </p>
@@ -912,50 +938,60 @@ export default function BusinessLoyaltyPage() {
                   {enrollUrl}
                 </p>
                 <div className="flex flex-wrap items-center gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={handleCopyEnrollUrl}
-                    className="rounded-control bg-accent px-3.5 py-2 text-xs font-medium text-accent-ink hover:bg-accent-hover cursor-pointer"
-                  >
+                  <Button variant="primary" size="sm" onClick={handleCopyEnrollUrl}>
                     {copiedLink ? "Copied!" : "Copy enrollment link"}
-                  </button>
+                  </Button>
                   {qrDataUrl && (
                     <a
                       href={qrDataUrl}
                       download={`${(currentBusiness?.name || "business").toLowerCase().replace(/[^a-z0-9]+/g, "-")}-loyalty-qr.png`}
-                      className="rounded-control border border-line-strong bg-surface px-3.5 py-2 text-xs font-medium text-ink hover:bg-sunken"
+                      className="inline-flex h-9 items-center rounded-control border border-line-strong bg-surface px-3 text-xs font-medium text-ink hover:bg-sunken"
                     >
                       Download QR PNG
                     </a>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => window.print()}
-                    className="rounded-control border border-line bg-surface px-3.5 py-2 text-xs font-medium text-muted hover:text-ink hover:bg-sunken cursor-pointer"
-                  >
+                  <Button variant="secondary" size="sm" onClick={() => window.print()}>
                     Print poster
-                  </button>
+                  </Button>
                 </div>
               </div>
 
               {qrDataUrl && (
-                <div className="shrink-0 rounded-container border-2 border-dashed border-pop/40 bg-canvas p-4 text-center">
+                <div className="shrink-0 rounded-container border-2 border-dashed border-pop/40 bg-canvas p-5 text-center print:mx-auto print:my-12 print:p-10 print:border-pop">
+                  <p className="hidden print:block text-xs font-semibold uppercase tracking-widest text-pop mb-2">
+                    DireConnect Loyalty
+                  </p>
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
                     src={qrDataUrl}
                     alt={`QR code to enroll in ${currentBusiness?.name ?? "this business"}`}
-                    className="mx-auto h-44 w-44 rounded-control"
+                    className="mx-auto h-44 w-44 rounded-control print:h-64 print:w-64"
                   />
-                  <p className="mt-2 font-display text-sm font-semibold text-ink">
+                  <p className="mt-3 font-display text-base font-semibold text-ink print:text-2xl">
                     {currentBusiness?.name ?? "DireConnect"}
                   </p>
-                  <p className="text-[11px] text-muted">Scan to join &amp; earn rewards</p>
+                  <p className="text-xs text-muted print:text-sm print:mt-1">
+                    Scan to join &amp; earn loyalty rewards
+                  </p>
                 </div>
               )}
             </div>
           </section>
-        </>
+        </div>
       )}
-    </div>
+
+      <ConfirmDialog
+        open={Boolean(rewardToDelete)}
+        onClose={() => setRewardToDelete(null)}
+        title="Delete reward?"
+        description={
+          rewardToDelete
+            ? `Remove “${rewardToDelete.title}” (${rewardToDelete.pointsRequired} pts) from your rewards catalog? Existing point balances are not affected.`
+            : ""
+        }
+        confirmLabel="Delete reward"
+        onConfirm={handleConfirmDeleteReward}
+      />
+    </PageContainer>
   );
 }

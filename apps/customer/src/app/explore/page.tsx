@@ -10,6 +10,7 @@ import {
   type DirectoryBusinessSummary,
 } from "@/lib/portalApi";
 import { PortalHeader } from "@/components/PortalHeader";
+import { ColdStartNotice } from "@/components/ColdStartNotice";
 
 export default function ExploreBusinessesPage() {
   const [userEmail, setUserEmail] = useState<string | null>(null);
@@ -173,14 +174,17 @@ export default function ExploreBusinessesPage() {
         )}
 
         {loading ? (
-          <div className="mt-6 grid grid-cols-1 gap-5 md:grid-cols-2">
-            {[1, 2, 3, 4].map((i) => (
-              <div
-                key={i}
-                className="h-44 animate-pulse rounded-[var(--radius-container)] border border-line bg-surface p-5"
-              />
-            ))}
-          </div>
+          <>
+            <ColdStartNotice loading={loading} />
+            <div className="mt-6 grid grid-cols-1 gap-5 md:grid-cols-2">
+              {[1, 2, 3, 4].map((i) => (
+                <div
+                  key={i}
+                  className="h-44 animate-pulse rounded-[var(--radius-container)] border border-line bg-surface p-5"
+                />
+              ))}
+            </div>
+          </>
         ) : businesses.length === 0 ? (
           <div className="mt-8 rounded-[var(--radius-container)] border border-line bg-surface p-8 text-center shadow-[var(--shadow-card)]">
             <h2 className="display text-xl text-ink">No matching businesses found</h2>
