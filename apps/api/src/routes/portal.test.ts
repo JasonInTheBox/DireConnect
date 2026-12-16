@@ -3,20 +3,8 @@ import request from "supertest";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createPortalRouter } from "./portal.ts";
 
-const authState = vi.hoisted(() => ({
-  user: {
-    id: "cust-user-1",
-    email: "alice@example.com",
-    emailConfirmed: true,
-  } as { id: string; email?: string; emailConfirmed: boolean } | undefined,
-}));
-
-vi.mock("../middleware/requireAuth.js", () => ({
-  requireAuth: (req: any, _res: any, next: any) => {
-    req.user = authState.user;
-    next();
-  },
-}));
+const getUser = vi.hoisted(() => vi.fn());
+vi.mock("../lib/supabase.js", () => ({ supabase: { auth: { getUser } } }));
 
 const mocks = {
   customerUpdateMany: vi.fn(),
@@ -57,6 +45,7 @@ function createTestApp() {
   };
   const app = express();
   app.use(express.json());
+  app.use((req, _res, next) => { req.headers.authorization = "Bearer stub"; next(); });
   app.use(
     "/api/portal",
     createPortalRouter({
@@ -96,19 +85,20 @@ function createTestApp() {
 describe("customer portal routes", () => {
   beforeEach(() => {
     vi.resetAllMocks();
-    authState.user = {
-      id: "cust-user-1",
-      email: "alice@example.com",
-      emailConfirmed: true,
-    };
+    getUser.mockResolvedValue({
+      data: { user: { id: "cust-user-1", email: "Alice@Example.com", email_confirmed_at: "2026-01-01" } },
+      error: null,
+    });
   });
 
-  it("rejects users whose email is not verified", async () => {
-    authState.user = {
-      id: "cust-user-1",
-      email: "alice@example.com",
-      emailConfirmed: false,
-    };
+  it("rejects phone-only confirmation before linking any records", async () => {
+    getUser.mockResolvedValue({
+      data: { user: {
+        id: "cust-user-1", email: "alice@example.com",
+        phone_confirmed_at: "2026-01-01", confirmed_at: "2026-01-01", email_confirmed_at: null,
+      } },
+      error: null,
+    });
 
     const res = await request(createTestApp()).get("/api/portal/enrollments");
 
@@ -147,7 +137,8 @@ describe("customer portal routes", () => {
     expect(mocks.customerUpdateMany).toHaveBeenCalledWith({
       where: {
         userId: null,
-        email: { equals: "alice@example.com", mode: "insensitive" },
+        email: "alice@example.com",
+        business: { customers: { none: { userId: "cust-user-1" } } },
       },
       data: { userId: "cust-user-1" },
     });
@@ -274,12 +265,40 @@ describe("customer portal routes", () => {
     expect(resubRes.body.unsubscribedAt).toBeNull();
   });
 
+  it("does not re-enable email or replace profile data on a repeated enrollment", async () => {
+    mocks.businessFindUnique.mockResolvedValue({ id: "b1", verificationStatus: "VERIFIED", isPublic: true });
+    mocks.customerFindFirst.mockResolvedValue({
+      id: "c1", businessId: "b1", emailOptIn: false, unsubscribedAt: new Date(),
+    });
+    const res = await request(createTestApp())
+      .post("/api/portal/enrollments/b1")
+      .send({ firstName: "Replacement", emailOptIn: true });
+    expect(res.status).toBe(200);
+    expect(res.body.emailOptIn).toBe(false);
+    expect(mocks.customerUpdate).not.toHaveBeenCalled();
+    expect(mocks.customerCreate).not.toHaveBeenCalled();
+    expect(mocks.notificationCreate).not.toHaveBeenCalled();
+  });
+
+  it("handles a concurrent enrollment without disclosing another account", async () => {
+    mocks.businessFindUnique.mockResolvedValue({ id: "b1", verificationStatus: "VERIFIED", isPublic: true });
+    mocks.customerFindFirst.mockResolvedValue(null);
+    mocks.customerCreate.mockRejectedValue({ code: "P2002" });
+    const res = await request(createTestApp()).post("/api/portal/enrollments/b1");
+    expect(res.status).toBe(409);
+    expect(mocks.customerFindFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: { businessId: "b1", userId: "cust-user-1", email: "alice@example.com" },
+    }));
+    expect(mocks.notificationCreate).not.toHaveBeenCalled();
+  });
+
   it("POST /enrollments/:businessId enrolls customer, notifies business, and awards zero points", async () => {
     mocks.businessFindUnique.mockResolvedValue({
       id: "b1",
       ownerId: "owner-1",
       name: "Corner Bakery",
       verificationStatus: "VERIFIED",
+      isPublic: true,
     });
     mocks.customerUpdateMany.mockResolvedValue({ count: 0 });
     mocks.customerFindFirst.mockResolvedValue(null);
@@ -399,12 +418,20 @@ describe("customer portal routes", () => {
     expect(limitRes.body.error).toContain("limit of 1");
   });
 
+  it("does not allow direct enrollment into an unlisted business", async () => {
+    mocks.businessFindUnique.mockResolvedValue({ verificationStatus: "VERIFIED", isPublic: false });
+    await request(createTestApp()).post("/api/portal/enrollments/private").expect(404);
+    expect(mocks.customerUpdateMany).not.toHaveBeenCalled();
+    expect(mocks.customerCreate).not.toHaveBeenCalled();
+  });
+
   it("rejects enrollment into an unverified business with 403", async () => {
     mocks.businessFindUnique.mockResolvedValue({
       id: "b-pending",
       ownerId: "owner-1",
       name: "Unverified Shop",
       verificationStatus: "PENDING",
+      isPublic: true,
     });
 
     const res = await request(createTestApp())

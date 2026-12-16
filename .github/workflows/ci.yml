@@ -14,6 +14,18 @@ jobs:
   build:
     name: Build monorepo
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: local_review_only
+          POSTGRES_DB: direconnect_test
+        ports: ["55432:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ["56379:6379"]
+        options: --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 5s --health-retries 10
     env:
       # CI-only placeholders. Never use deployment credentials here; delivery stays in fake mode.
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
@@ -40,15 +52,28 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      # Blocks on critical advisories in shipped dependencies; Dependabot raises PRs for the rest.
-      - name: Audit production dependencies
-        run: npm audit --omit=dev --audit-level=critical
+      - name: Audit runtime and development dependencies
+        run: npm audit --audit-level=high
 
       - name: Generate Prisma client
         run: npm run db:generate
 
       - name: Build shared packages
         run: npm run build:packages
+
+      - name: Lint and type check every workspace
+        run: |
+          npm run lint
+          npm run typecheck
+
+      - name: Exercise database protections and campaign delivery
+        env:
+          DATABASE_URL: postgresql://postgres:local_review_only@127.0.0.1:55432/direconnect_test
+        run: |
+          npm run db:push
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c 'CREATE ROLE anon; CREATE ROLE authenticated;'
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f packages/db/prisma/sql/enable-row-level-security.sql
+          npm run test:integration
 
       - name: Test and build applications in parallel
         run: |

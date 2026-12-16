@@ -18,7 +18,7 @@
     "db:push": "npm run db:push -w packages/db",
     "build:packages": "npm run build -w packages/db && npm run build -w packages/validation",
     "build:apps": "npm run build -w apps/api && npm run build -w apps/worker && npm run build -w apps/web && npm run build -w apps/customer",
-    "build:worker": "npm run db:generate && npm run build -w packages/db && npm run build -w apps/worker",
+    "build:worker": "npm run db:generate && npm run build:packages && npm run build -w apps/worker",
     "build": "npm run db:generate && npm run build:packages && npm run build:apps",
     "start:web": "npm run start -w apps/web",
     "start:customer": "npm run start -w apps/customer",
@@ -26,6 +26,9 @@
     "start:worker": "npm run start -w apps/worker",
     "admin": "npm run admin -w apps/api --",
     "test": "vitest run",
+    "test:integration": "vitest run --config vitest.integration.config.mts",
+    "typecheck": "npm run typecheck --workspaces",
+    "lint": "npm run lint -w apps/web && npm run lint -w apps/customer && eslint apps/api/src apps/worker/src packages/db/src packages/validation/src integration",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
     "test:e2e:customer": "playwright test --config=playwright.customer.config.ts"
@@ -42,7 +45,17 @@
     "url": "https://github.com/JasonInTheBox/DireConnect/issues"
   },
   "homepage": "https://github.com/JasonInTheBox/DireConnect#readme",
+  "overrides": {
+    "brace-expansion@1": "1.1.22",
+    "@prisma/config": { "effect": "3.22.6" },
+    "next": { "postcss": "8.5.32" },
+    "@sentry/bundler-plugins": { "glob": "14.0.9" },
+    "semver@6": "6.3.2",
+    "semver@7": "7.8.6",
+    "terser": "5.51.4"
+  },
   "devDependencies": {
+    "@typescript-eslint/parser": "^8.72.1",
     "@playwright/test": "^1.61.1",
     "@types/node": "^26.0.0",
     "@types/supertest": "^7.2.0",

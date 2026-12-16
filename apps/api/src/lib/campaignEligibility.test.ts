@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { getCampaignEligibility } from "./campaignEligibility.ts";
+import { getCampaignEligibility } from "@direconnect/validation";
 
 const baseCustomer = {
   id: "customer-1",

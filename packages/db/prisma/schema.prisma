@@ -30,6 +30,7 @@ model Customer {
   tags       String[] @default([])
 
   emailOptIn Boolean  @default(false)
+  consentOrigin String?
   smsOptIn   Boolean  @default(false)
   unsubscribedAt  DateTime?
   unsubscribeToken  String? @unique
@@ -43,6 +44,8 @@ model Customer {
   @@index([ownerId])
   @@index([businessId])
   @@index([userId])
+  @@unique([businessId, userId])
+  @@unique([businessId, email])
   @@index([email])
   @@unique([id, ownerId])
 }
@@ -96,6 +99,11 @@ model Campaign {
   message     String
   channel     CampaignChannel
   status      CampaignStatus @default(DRAFT)
+  attemptId String?
+  claimedAt DateTime?
+  retryLogIds String[] @default([])
+  enqueuedAt DateTime?
+  attemptHistory Json[] @default([])
   sendAt      DateTime?
   targetAudience  CampaignAudience  @default(ALL)
   targetTags      String[]          @default([])
@@ -161,6 +169,8 @@ model CampaignRecipientSnapshot {
 
 model MessageLog {
   id            String  @id @default(uuid())
+  providerMessageId String? @unique
+  attemptId     String?
   ownerId       String
   businessId    String
   campaignId    String
@@ -189,6 +199,34 @@ enum MessageStatus {
   PENDING
   SENT
   FAILED
+}
+
+// Intentionally independent of deletable campaign and business records.
+model EmailReservation {
+  id            String @id
+  ownerId       String
+  recipientHash String
+  reservedAt    DateTime
+
+  @@index([reservedAt])
+  @@index([ownerId, reservedAt])
+  @@index([recipientHash, reservedAt])
+}
+
+model EmailSuppression {
+  recipientHash String @id
+  createdAt DateTime @default(now())
+}
+
+model ConsentEvent {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  customerId String
+  businessId String
+  emailOptIn Boolean
+  origin String
+  createdAt DateTime @default(now())
+
+  @@index([businessId, customerId, createdAt])
 }
 
 model Reward {

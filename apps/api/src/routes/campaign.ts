@@ -1,35 +1,27 @@
+import { randomUUID } from "node:crypto";
 import { Router } from "express";
-import { getCampaignQueue } from "../lib/campaignQueue.js";
+import {
+  getCampaignQueue,
+  enqueueAttempt,
+  campaignJobId,
+} from "../lib/campaignQueue.js";
 import { prisma } from "@direconnect/db";
 import {
   CAMPAIGN_EMAIL_SAFETY_LIMITS,
+  getCampaignEligibility,
   createCampaignSchema,
+  isSkippedBeforeSendReason,
   isCampaignSenderApproved,
   updateCampaignSchema,
 } from "@direconnect/validation";
 import { validate } from "../middleware/validate.js";
 import { requireAuth } from "../middleware/requireAuth.js";
-import { getCampaignEligibility } from "../lib/campaignEligibility.js";
 import type { AuthenticatedRequest } from "../middleware/requireAuth.js";
 import { apiEnv } from "../config/env.js";
 import { parsePagination } from "../lib/pagination.js";
 
 function getParam(value: unknown): string | null {
   return typeof value === "string" ? value : null;
-}
-
-function isSkippedBeforeSendReason(errorMessage: string | null): boolean {
-  if (!errorMessage) {
-    return false;
-  }
-
-  return (
-    errorMessage.startsWith("Customer does not match campaign audience") ||
-    errorMessage === "Customer does not match target tags" ||
-    errorMessage === "Customer has unsubscribed" ||
-    errorMessage.startsWith("Customer has not opted in to") ||
-    errorMessage.startsWith("Customer has no ")
-  );
 }
 
 function countByReason<T>(
@@ -364,6 +356,8 @@ export function createCampaignRouter(
       });
 
       const logs = await db.messageLog.findMany({
+        distinct: ["customerId"],
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         where: {
           campaignId,
           businessId,
@@ -396,23 +390,29 @@ export function createCampaignRouter(
           eligibleSnapshots.map((snapshot) => snapshot.customerId),
         );
 
-        const deliveryFailedLogs = logs.filter((log) => {
-          if (log.status !== "FAILED") {
-            return false;
-          }
-
-          return log.customerId !== null && eligibleCustomerIds.has(log.customerId);
-        });
+        const failures = logs.filter(
+          (log) =>
+            log.status === "FAILED" && eligibleCustomerIds.has(log.customerId),
+        );
+        const deliveryFailedLogs = failures.filter(
+          (log) => !isSkippedBeforeSendReason(log.errorMessage),
+        );
+        const deliverySkips = failures.filter((log) =>
+          isSkippedBeforeSendReason(log.errorMessage),
+        );
 
         totalRecipientCount = snapshots.length;
-        eligibleCount = eligibleSnapshots.length;
-        skippedBeforeSendCount = skippedSnapshots.length;
+        eligibleCount = eligibleSnapshots.length - deliverySkips.length;
+        skippedBeforeSendCount = skippedSnapshots.length + deliverySkips.length;
         failedDeliveryCount = deliveryFailedLogs.length;
         attemptedSendCount =
           sentLogs.length + failedDeliveryCount + pendingLogs.length;
 
         skippedByReason = countByReason(
-          skippedSnapshots,
+          [
+            ...skippedSnapshots,
+            ...deliverySkips.map((log) => ({ reason: log.errorMessage })),
+          ],
           (snapshot) => snapshot.reason,
           "Unknown skipped reason",
         );
@@ -505,7 +505,8 @@ export function createCampaignRouter(
         return res.status(400).json({ error: "Invalid business ID" });
       }
 
-      const { title, message, channel, sendAt, targetAudience, targetTags } = req.body;
+      const { title, message, channel, sendAt, targetAudience, targetTags } =
+        req.body;
 
       const business = await verifyBusinessOwnership(businessId, req.user!.id);
 
@@ -515,7 +516,8 @@ export function createCampaignRouter(
 
       if (channel === "SMS") {
         return res.status(422).json({
-          error: "SMS campaigns are temporarily disabled. Create an email campaign instead.",
+          error:
+            "SMS campaigns are temporarily disabled. Create an email campaign instead.",
         });
       }
 
@@ -552,7 +554,8 @@ export function createCampaignRouter(
         return res.status(400).json({ error: "Invalid campaign ID" });
       }
 
-      const { title, message, channel, sendAt, targetAudience, targetTags } = req.body;
+      const { title, message, channel, sendAt, targetAudience, targetTags } =
+        req.body;
 
       const business = await verifyBusinessOwnership(businessId, req.user!.id);
 
@@ -562,7 +565,8 @@ export function createCampaignRouter(
 
       if (channel === "SMS") {
         return res.status(422).json({
-          error: "SMS campaigns are temporarily disabled. Create an email campaign instead.",
+          error:
+            "SMS campaigns are temporarily disabled. Create an email campaign instead.",
         });
       }
 
@@ -586,7 +590,8 @@ export function createCampaignRouter(
 
       if (result.count === 0) {
         return res.status(404).json({
-          error: "Campaign not found. Queued or sent campaigns cannot be edited.",
+          error:
+            "Campaign not found. Queued or sent campaigns cannot be edited.",
         });
       }
 
@@ -692,14 +697,18 @@ export function createCampaignRouter(
         };
       });
 
-      const eligibleCount = snapshots.filter((snapshot) => snapshot.eligible).length;
+      const eligibleCount = snapshots.filter(
+        (snapshot) => snapshot.eligible,
+      ).length;
       if (eligibleCount === 0) {
         return res.status(409).json({
           error: "This campaign has no eligible, opted-in email recipients.",
         });
       }
 
-      if (eligibleCount > CAMPAIGN_EMAIL_SAFETY_LIMITS.maxRecipientsPerCampaign) {
+      if (
+        eligibleCount > CAMPAIGN_EMAIL_SAFETY_LIMITS.maxRecipientsPerCampaign
+      ) {
         return res.status(409).json({
           error: `Campaigns are limited to ${CAMPAIGN_EMAIL_SAFETY_LIMITS.maxRecipientsPerCampaign} recipients. Narrow the audience before sending.`,
           eligibleCount,
@@ -707,6 +716,7 @@ export function createCampaignRouter(
         });
       }
 
+      const attemptId = randomUUID();
       const queued = await db.$transaction(async (tx) => {
         const result = await tx.campaign.updateMany({
           where: {
@@ -715,9 +725,22 @@ export function createCampaignRouter(
             ownerId: req.user!.id,
             status: "DRAFT",
             channel: "EMAIL",
+            updatedAt: draftCampaign.updatedAt,
           },
           data: {
             status: "QUEUED",
+            attemptId,
+            claimedAt: null,
+            enqueuedAt: null,
+            retryLogIds: [],
+            attemptHistory: {
+              push: {
+                event: "queued",
+                attemptId,
+                at: new Date().toISOString(),
+                recipientCount: eligibleCount,
+              },
+            },
           },
         });
 
@@ -750,40 +773,39 @@ export function createCampaignRouter(
         ? Math.max(draftCampaign.sendAt.getTime() - Date.now(), 0)
         : 0;
 
-      const activeQueue = queue ?? getCampaignQueue();
       try {
-        await activeQueue.add(
-          "send-campaign",
-          {
-            campaignId,
-            businessId,
-            ownerId: req.user!.id,
-          },
-          {
-            delay,
-            jobId: `campaign-${campaignId}`,
-            attempts: 3,
-            backoff: {
-              type: "custom",
-            },
-            removeOnComplete: true,
-            removeOnFail: false,
-          },
+        await enqueueAttempt(
+          db,
+          queue,
+          { campaignId, businessId, ownerId: req.user!.id, attemptId },
+          delay,
         );
       } catch (queueError) {
         try {
           await db.$transaction(async (tx) => {
-            await tx.campaign.updateMany({
+            const rollback = await tx.campaign.updateMany({
               where: {
                 id: campaignId,
                 businessId,
                 ownerId: req.user!.id,
                 status: "QUEUED",
+                attemptId,
+                claimedAt: null,
+                enqueuedAt: null,
               },
               data: {
                 status: "DRAFT",
+                attemptId: null,
+                attemptHistory: {
+                  push: {
+                    event: "enqueue_failed",
+                    attemptId,
+                    at: new Date().toISOString(),
+                  },
+                },
               },
             });
+            if (!rollback.count) return;
             await tx.campaignRecipientSnapshot.deleteMany({
               where: {
                 campaignId,
@@ -845,7 +867,8 @@ export function createCampaignRouter(
 
       if (result.count === 0) {
         return res.status(404).json({
-          error: "Campaign not found. Queued or sent campaigns cannot be deleted.",
+          error:
+            "Campaign not found. Queued or sent campaigns cannot be deleted.",
         });
       }
 
@@ -879,10 +902,7 @@ export function createCampaignRouter(
           });
         }
         if (
-          !isCampaignSenderApproved(
-            req.user.id,
-            apiEnv.campaignSenderAllowlist,
-          )
+          !isCampaignSenderApproved(req.user.id, apiEnv.campaignSenderAllowlist)
         ) {
           return res.status(403).json({
             error: "Campaign sending is not enabled for this account.",
@@ -965,7 +985,8 @@ export function createCampaignRouter(
       }
       if (source.channel === "SMS") {
         return res.status(422).json({
-          error: "SMS campaigns are temporarily disabled and cannot be duplicated.",
+          error:
+            "SMS campaigns are temporarily disabled and cannot be duplicated.",
         });
       }
 
@@ -1025,20 +1046,8 @@ export function createCampaignRouter(
         });
       }
 
-      const activeQueue = queue ?? getCampaignQueue();
-      if (activeQueue.getJob) {
-        const job = await activeQueue.getJob(`campaign-${campaignId}`);
-        if (job) {
-          const state = await job.getState();
-          if (state === "active") {
-            return res.status(409).json({
-              error: "This campaign is already being sent and can no longer be cancelled.",
-            });
-          }
-          await job.remove();
-        }
-      }
-
+      const attemptId = queuedCampaign.attemptId ?? null;
+      const retry = queuedCampaign.retryLogIds?.length > 0;
       const cancelled = await db.$transaction(async (tx) => {
         const result = await tx.campaign.updateMany({
           where: {
@@ -1046,14 +1055,25 @@ export function createCampaignRouter(
             businessId,
             ownerId: req.user!.id,
             status: "QUEUED",
+            attemptId,
+            claimedAt: null,
           },
           data: {
-            status: "DRAFT",
+            status: retry ? "FAILED" : "DRAFT",
+            attemptId: null,
+            enqueuedAt: null,
+            retryLogIds: [],
+            attemptHistory: {
+              push: {
+                event: "cancelled",
+                attemptId,
+                at: new Date().toISOString(),
+              },
+            },
           },
         });
-        if (result.count === 0) {
-          return false;
-        }
+        if (result.count === 0) return false;
+        if (retry) return true;
         await tx.campaignRecipientSnapshot.deleteMany({
           where: {
             campaignId,
@@ -1070,6 +1090,15 @@ export function createCampaignRouter(
         });
       }
 
+      // The database fence already prevents delivery even if Redis is unavailable.
+      try {
+        const job = await (queue ?? getCampaignQueue()).getJob?.(
+          campaignJobId(campaignId, attemptId),
+        );
+        await job?.remove();
+      } catch (error) {
+        console.warn("Could not remove cancelled campaign job", error);
+      }
       const updated = await db.campaign.findFirst({
         where: {
           id: campaignId,
@@ -1136,7 +1165,12 @@ export function createCampaignRouter(
 
       const [snapshots, logs] = await Promise.all([
         db.campaignRecipientSnapshot.findMany({
-          where: { campaignId, businessId, ownerId: req.user!.id, eligible: true },
+          where: {
+            campaignId,
+            businessId,
+            ownerId: req.user!.id,
+            eligible: true,
+          },
           select: { customerId: true },
         }),
         db.messageLog.findMany({
@@ -1144,15 +1178,28 @@ export function createCampaignRouter(
             campaignId,
             businessId,
             ownerId: req.user!.id,
-            status: "FAILED",
           },
-          select: { id: true, customerId: true },
+          distinct: ["customerId"],
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+          select: {
+            id: true,
+            customerId: true,
+            status: true,
+            errorMessage: true,
+          },
         }),
       ]);
 
-      const eligibleIds = new Set(snapshots.map((snapshot) => snapshot.customerId));
+      const eligibleIds = new Set(
+        snapshots.map((snapshot) => snapshot.customerId),
+      );
       const retryableLogIds = logs
-        .filter((log) => eligibleIds.has(log.customerId))
+        .filter(
+          (log) =>
+            log.status === "FAILED" &&
+            eligibleIds.has(log.customerId) &&
+            !isSkippedBeforeSendReason(log.errorMessage),
+        )
         .map((log) => log.id);
 
       if (retryableLogIds.length === 0) {
@@ -1161,6 +1208,7 @@ export function createCampaignRouter(
         });
       }
 
+      const attemptId = randomUUID();
       const moved = await db.$transaction(async (tx) => {
         const result = await tx.campaign.updateMany({
           where: {
@@ -1169,23 +1217,28 @@ export function createCampaignRouter(
             ownerId: req.user!.id,
             status: "FAILED",
             channel: "EMAIL",
+            updatedAt: failedCampaign.updatedAt,
           },
           data: {
             status: "QUEUED",
+            attemptId,
+            claimedAt: null,
+            enqueuedAt: null,
+            retryLogIds: retryableLogIds,
+            attemptHistory: {
+              push: {
+                event: "retry",
+                attemptId,
+                at: new Date().toISOString(),
+                recipientCount: retryableLogIds.length,
+              },
+            },
             sendAt: null,
           },
         });
         if (result.count === 0) {
           return false;
         }
-        await tx.messageLog.deleteMany({
-          where: {
-            id: { in: retryableLogIds },
-            campaignId,
-            businessId,
-            ownerId: req.user!.id,
-          },
-        });
         return true;
       });
 
@@ -1195,22 +1248,12 @@ export function createCampaignRouter(
         });
       }
 
-      const activeQueue = queue ?? getCampaignQueue();
       try {
-        await activeQueue.add(
-          "send-campaign",
-          {
-            campaignId,
-            businessId,
-            ownerId: req.user!.id,
-          },
-          {
-            jobId: `campaign-${campaignId}-retry-${Date.now()}`,
-            attempts: 3,
-            backoff: { type: "custom" },
-            removeOnComplete: true,
-            removeOnFail: false,
-          },
+        await enqueueAttempt(
+          db,
+          queue,
+          { campaignId, businessId, ownerId: req.user!.id, attemptId },
+          0,
         );
       } catch (queueError) {
         try {
@@ -1220,8 +1263,22 @@ export function createCampaignRouter(
               businessId,
               ownerId: req.user!.id,
               status: "QUEUED",
+              attemptId,
+              claimedAt: null,
+              enqueuedAt: null,
             },
-            data: { status: "FAILED" },
+            data: {
+              status: "FAILED",
+              attemptId: null,
+              retryLogIds: [],
+              attemptHistory: {
+                push: {
+                  event: "enqueue_failed",
+                  attemptId,
+                  at: new Date().toISOString(),
+                },
+              },
+            },
           });
         } catch (rollbackError) {
           console.error(

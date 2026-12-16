@@ -1,4 +1,4 @@
-import { createHmac } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import express from "express";
 import request from "supertest";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -10,10 +10,20 @@ const FIXED_NOW = new Date("2026-06-01T12:00:00.000Z");
 
 const mocks = {
   messageLogUpdateMany: vi.fn(),
-  customerUpdateMany: vi.fn(),
+  messageLogFindUnique: vi.fn(),
+  suppressionCreate: vi.fn(),
 };
 
-function sign(rawBody: string, id = "msg_1", timestamp = String(Math.floor(FIXED_NOW.getTime() / 1000))) {
+const tx = {
+  messageLog: { findUnique: mocks.messageLogFindUnique, updateMany: mocks.messageLogUpdateMany },
+  emailSuppression: { createMany: mocks.suppressionCreate },
+};
+
+function sign(
+  rawBody: string,
+  id = "msg_1",
+  timestamp = String(Math.floor(FIXED_NOW.getTime() / 1000)),
+) {
   const digest = createHmac("sha256", Buffer.from(SECRET_RAW, "base64"))
     .update(`${id}.${timestamp}.${rawBody}`, "utf8")
     .digest("base64");
@@ -30,8 +40,7 @@ function createTestApp(secret: string | undefined = SECRET) {
     "/api/webhooks/resend",
     createResendWebhookRouter({
       db: {
-        messageLog: { updateMany: mocks.messageLogUpdateMany },
-        customer: { updateMany: mocks.customerUpdateMany },
+        $transaction: (run: (client: typeof tx) => Promise<void>) => run(tx),
       } as any,
       secret,
       now: () => FIXED_NOW,
@@ -68,53 +77,54 @@ describe("Resend delivery webhooks", () => {
     expect(mocks.messageLogUpdateMany).not.toHaveBeenCalled();
   });
 
-  it("marks recent SENT logs as FAILED on email.bounced", async () => {
+  async function postEvent(type: string, email_id?: string) {
     const body = JSON.stringify({
-      type: "email.bounced",
-      data: { to: ["Alice@Example.com"], bounce: { message: "Mailbox full" } },
+      type,
+      data: { email_id, to: ["other@example.com"], bounce: { message: "Mailbox full" } },
     });
-    const res = await request(createTestApp())
+    return request(createTestApp())
       .post("/api/webhooks/resend")
       .set("Content-Type", "application/json")
       .set(sign(body))
-      .send(body);
+      .send(body)
+      .expect(200);
+  }
 
-    expect(res.status).toBe(200);
-    expect(mocks.messageLogUpdateMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: expect.objectContaining({
-          channel: "EMAIL",
-          status: "SENT",
-          recipient: { equals: "alice@example.com", mode: "insensitive" },
-        }),
-        data: { status: "FAILED", errorMessage: "Email bounced: Mailbox full" },
-      }),
+  it("updates only the provider delivery, even when businesses share an address", async () => {
+    const deliveries = [
+      { id: "a", providerMessageId: "first", businessId: "one", recipient: "alice@example.com" },
+      { id: "b", providerMessageId: "second", businessId: "two", recipient: "alice@example.com" },
+    ];
+    mocks.messageLogFindUnique.mockImplementation(({ where }) =>
+      deliveries.find((row) => row.providerMessageId === where.providerMessageId),
     );
-    expect(mocks.customerUpdateMany).not.toHaveBeenCalled();
+    await postEvent("email.bounced", "second");
+    expect(mocks.messageLogUpdateMany).toHaveBeenCalledExactlyOnceWith({
+      where: { id: "b", status: "SENT" },
+      data: { status: "FAILED", errorMessage: "Email bounced: Mailbox full" },
+    });
+    expect(mocks.suppressionCreate).not.toHaveBeenCalled();
   });
 
-  it("marks logs FAILED and unsubscribes customer on email.complained", async () => {
-    const body = JSON.stringify({
-      type: "email.complained",
-      data: { to: ["bob@example.com"] },
+  it("suppresses only the logged recipient on repeated complaints without changing consent", async () => {
+    mocks.messageLogFindUnique.mockResolvedValue({ id: "a", recipient: " Alice@Example.com " });
+    await postEvent("email.complained", "first");
+    await postEvent("email.complained", "first");
+    expect(mocks.suppressionCreate).toHaveBeenCalledTimes(2);
+    expect(mocks.suppressionCreate).toHaveBeenCalledWith({
+      data: [{ recipientHash: createHash("sha256").update("alice@example.com").digest("hex") }],
+      skipDuplicates: true,
     });
-    const res = await request(createTestApp())
-      .post("/api/webhooks/resend")
-      .set("Content-Type", "application/json")
-      .set(sign(body))
-      .send(body);
+    expect(mocks.messageLogUpdateMany).toHaveBeenCalledWith({
+      where: { id: "a", status: "SENT" },
+      data: { status: "FAILED", errorMessage: "Recipient marked email as spam" },
+    });
+  });
 
-    expect(res.status).toBe(200);
-    expect(mocks.messageLogUpdateMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: { status: "FAILED", errorMessage: "Recipient marked email as spam" },
-      }),
-    );
-    expect(mocks.customerUpdateMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { email: { equals: "bob@example.com", mode: "insensitive" }, emailOptIn: true },
-        data: { emailOptIn: false, unsubscribedAt: FIXED_NOW },
-      }),
-    );
+  it.each([undefined, "unknown"])("ignores unmatched complaints (%s)", async (id) => {
+    mocks.messageLogFindUnique.mockResolvedValue(null);
+    await postEvent("email.complained", id);
+    expect(mocks.messageLogUpdateMany).not.toHaveBeenCalled();
+    expect(mocks.suppressionCreate).not.toHaveBeenCalled();
   });
 });

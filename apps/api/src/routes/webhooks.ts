@@ -1,6 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import express, { Router } from "express";
-import { prisma } from "@direconnect/db";
+import { hashEmailRecipient, prisma } from "@direconnect/db";
 
 const MAX_WEBHOOK_AGE_SECONDS = 5 * 60;
 
@@ -69,118 +69,90 @@ export function verifyResendWebhookSignature({
 type ResendWebhookEvent = {
   type?: string;
   data?: {
-    to?: string[] | string;
+    email_id?: string;
     bounce?: { message?: string };
   };
 };
-
-function extractRecipients(to: string[] | string | undefined): string[] {
-  if (!to) return [];
-  const list = Array.isArray(to) ? to : [to];
-  return list
-    .filter((item): item is string => typeof item === "string")
-    .map((item) => item.trim().toLowerCase())
-    .filter(Boolean);
-}
 
 export function createResendWebhookRouter(deps: ResendWebhookDeps = {}) {
   const router = Router();
   const db = deps.db ?? prisma;
   const now = deps.now ?? (() => new Date());
 
-  router.post(
-    "/",
-    express.raw({ type: "application/json", limit: "100kb" }),
-    async (req, res) => {
-      const secret = (deps.secret ?? process.env.RESEND_WEBHOOK_SECRET ?? "").trim();
-      if (!secret) {
-        return res.status(404).json({ error: "Not found" });
-      }
+  router.post("/", express.raw({ type: "application/json", limit: "100kb" }), async (req, res) => {
+    const secret = (deps.secret ?? process.env.RESEND_WEBHOOK_SECRET ?? "").trim();
+    if (!secret) {
+      return res.status(404).json({ error: "Not found" });
+    }
 
-      const rawBody = Buffer.isBuffer(req.body)
-        ? req.body.toString("utf8")
-        : typeof req.body === "string"
-          ? req.body
-          : "";
+    const rawBody = Buffer.isBuffer(req.body)
+      ? req.body.toString("utf8")
+      : typeof req.body === "string"
+        ? req.body
+        : "";
 
-      const valid = verifyResendWebhookSignature({
-        rawBody,
-        svixId: req.header("svix-id"),
-        svixTimestamp: req.header("svix-timestamp"),
-        svixSignature: req.header("svix-signature"),
-        secret,
-        now: now(),
-      });
+    const valid = verifyResendWebhookSignature({
+      rawBody,
+      svixId: req.header("svix-id"),
+      svixTimestamp: req.header("svix-timestamp"),
+      svixSignature: req.header("svix-signature"),
+      secret,
+      now: now(),
+    });
 
-      if (!valid) {
-        return res.status(401).json({ error: "Invalid webhook signature" });
-      }
+    if (!valid) {
+      return res.status(401).json({ error: "Invalid webhook signature" });
+    }
 
-      let event: ResendWebhookEvent;
-      try {
-        event = JSON.parse(rawBody) as ResendWebhookEvent;
-      } catch {
-        return res.status(400).json({ error: "Invalid JSON payload" });
-      }
+    let event: ResendWebhookEvent;
+    try {
+      event = JSON.parse(rawBody) as ResendWebhookEvent;
+    } catch {
+      return res.status(400).json({ error: "Invalid JSON payload" });
+    }
 
-      const recipients = extractRecipients(event.data?.to);
-      if (recipients.length === 0) {
-        return res.json({ received: true });
-      }
-
-      const recentCutoff = new Date(now().getTime() - 7 * 24 * 60 * 60 * 1000);
-
-      if (event.type === "email.bounced") {
-        const reason = event.data?.bounce?.message?.trim()
-          ? `Email bounced: ${event.data.bounce.message.trim().slice(0, 200)}`
-          : "Email bounced";
-
-        for (const recipient of recipients) {
-          await db.messageLog.updateMany({
-            where: {
-              channel: "EMAIL",
-              status: "SENT",
-              recipient: { equals: recipient, mode: "insensitive" },
-              sentAt: { gte: recentCutoff },
-            },
-            data: {
-              status: "FAILED",
-              errorMessage: reason,
-            },
-          });
-        }
-      } else if (event.type === "email.complained") {
-        for (const recipient of recipients) {
-          await db.messageLog.updateMany({
-            where: {
-              channel: "EMAIL",
-              status: "SENT",
-              recipient: { equals: recipient, mode: "insensitive" },
-              sentAt: { gte: recentCutoff },
-            },
-            data: {
-              status: "FAILED",
-              errorMessage: "Recipient marked email as spam",
-            },
-          });
-
-          // Automatically opt out complaining recipients to protect sender reputation.
-          await db.customer.updateMany({
-            where: {
-              email: { equals: recipient, mode: "insensitive" },
-              emailOptIn: true,
-            },
-            data: {
-              emailOptIn: false,
-              unsubscribedAt: now(),
-            },
-          });
-        }
-      }
-
+    const providerMessageId = event?.data?.email_id;
+    const complaint = event?.type === "email.complained";
+    if (
+      typeof providerMessageId !== "string" ||
+      !providerMessageId.trim() ||
+      (!complaint && event.type !== "email.bounced")
+    ) {
       return res.json({ received: true });
-    },
-  );
+    }
+
+    const message = event.data?.bounce?.message;
+    const detail = typeof message === "string" ? message.trim().slice(0, 200) : "";
+    const errorMessage = complaint
+      ? "Recipient marked email as spam"
+      : detail
+        ? `Email bounced: ${detail}`
+        : "Email bounced";
+
+    await db.$transaction(async (tx) => {
+      // Trust the original delivery address, never other addresses in the payload.
+      const log = await tx.messageLog.findUnique({
+        where: { providerMessageId, channel: "EMAIL" },
+        select: { id: true, recipient: true },
+      });
+      if (!log) return;
+
+      // Complaints still suppress future mail if a bounce arrived first.
+      if (complaint) {
+        const recipientHash = hashEmailRecipient(log.recipient);
+        await tx.emailSuppression.createMany({
+          data: [{ recipientHash }],
+          skipDuplicates: true,
+        });
+      }
+      await tx.messageLog.updateMany({
+        where: { id: log.id, status: "SENT" },
+        data: { status: "FAILED", errorMessage },
+      });
+    });
+
+    return res.json({ received: true });
+  });
 
   return router;
 }

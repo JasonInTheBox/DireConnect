@@ -1,3 +1,4 @@
+import { recoverCampaignEnqueues } from "../lib/campaignQueue.ts";
 import express from "express";
 import request from "supertest";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -36,7 +37,9 @@ function createTestApp() {
   };
 
   const mockDb = {
-    $transaction: vi.fn(async (callback: (tx: any) => Promise<any>) => callback(mockDb)),
+    $transaction: vi.fn(async (callback: (tx: any) => Promise<any>) =>
+      callback(mockDb),
+    ),
     business: {
       findUnique: mocks.businessFindUnique,
     },
@@ -237,7 +240,9 @@ describe("campaign routes", () => {
       });
 
     expect(response.status).toBe(422);
-    expect(response.body.error).toMatch(/SMS campaigns are temporarily disabled/);
+    expect(response.body.error).toMatch(
+      /SMS campaigns are temporarily disabled/,
+    );
     expect(mocks.campaignCreate).not.toHaveBeenCalled();
   });
 
@@ -374,10 +379,12 @@ describe("campaign routes", () => {
           ownerId: "user-1",
           status: "DRAFT",
           channel: "EMAIL",
+          updatedAt: new Date("2026-01-01T00:00:00.000Z"),
         },
-        data: {
+        data: expect.objectContaining({
           status: "QUEUED",
-        },
+          attemptId: expect.any(String),
+        }),
       }),
     );
 
@@ -387,6 +394,7 @@ describe("campaign routes", () => {
     expect(mocks.queueAdd).toHaveBeenCalledWith(
       "send-campaign",
       {
+        attemptId: expect.any(String),
         campaignId: "campaign-1",
         businessId: "business-1",
         ownerId: "user-1",
@@ -419,7 +427,9 @@ describe("campaign routes", () => {
     );
 
     expect(response.status).toBe(409);
-    expect(response.body.error).toMatch(/SMS campaigns are temporarily disabled/);
+    expect(response.body.error).toMatch(
+      /SMS campaigns are temporarily disabled/,
+    );
     expect(mocks.campaignUpdateMany).not.toHaveBeenCalled();
     expect(mocks.queueAdd).not.toHaveBeenCalled();
   });
@@ -469,14 +479,17 @@ describe("campaign routes", () => {
       2,
       expect.objectContaining({
         where: expect.objectContaining({ id: "campaign-1", status: "QUEUED" }),
-        data: { status: "DRAFT" },
+        data: expect.objectContaining({ status: "DRAFT" }),
       }),
     );
     expect(mocks.campaignRecipientSnapshotDeleteMany).toHaveBeenCalledTimes(2);
   });
 
   it("GET /businesses/:businessId/campaigns/:campaignId returns a single campaign", async () => {
-    mocks.businessFindUnique.mockResolvedValue({ id: "business-1", ownerId: "user-1" });
+    mocks.businessFindUnique.mockResolvedValue({
+      id: "business-1",
+      ownerId: "user-1",
+    });
     mocks.campaignFindFirst.mockResolvedValue({
       id: "campaign-1",
       ownerId: "user-1",
@@ -494,7 +507,10 @@ describe("campaign routes", () => {
   });
 
   it("GET /businesses/:businessId/campaigns supports optional limit/offset pagination with X-Total-Count", async () => {
-    mocks.businessFindUnique.mockResolvedValue({ id: "business-1", ownerId: "user-1" });
+    mocks.businessFindUnique.mockResolvedValue({
+      id: "business-1",
+      ownerId: "user-1",
+    });
     mocks.campaignFindMany.mockResolvedValue([{ id: "campaign-2" }]);
     mocks.campaignCount.mockResolvedValue(5);
 
@@ -510,7 +526,10 @@ describe("campaign routes", () => {
   });
 
   it("POST /:campaignId/test-send queues a test email to the logged-in user", async () => {
-    mocks.businessFindUnique.mockResolvedValue({ id: "business-1", ownerId: "user-1" });
+    mocks.businessFindUnique.mockResolvedValue({
+      id: "business-1",
+      ownerId: "user-1",
+    });
     mocks.campaignFindFirst.mockResolvedValue({
       id: "campaign-1",
       businessId: "business-1",
@@ -537,7 +556,10 @@ describe("campaign routes", () => {
   });
 
   it("POST /:campaignId/duplicate creates a DRAFT copy of an email campaign", async () => {
-    mocks.businessFindUnique.mockResolvedValue({ id: "business-1", ownerId: "user-1" });
+    mocks.businessFindUnique.mockResolvedValue({
+      id: "business-1",
+      ownerId: "user-1",
+    });
     mocks.campaignFindFirst.mockResolvedValue({
       id: "campaign-1",
       businessId: "business-1",
@@ -548,7 +570,10 @@ describe("campaign routes", () => {
       targetAudience: "EMAIL_OPTED_IN",
       status: "SENT",
     });
-    mocks.campaignCreate.mockResolvedValue({ id: "campaign-copy", title: "Spring Menu (Copy)" });
+    mocks.campaignCreate.mockResolvedValue({
+      id: "campaign-copy",
+      title: "Spring Menu (Copy)",
+    });
 
     const response = await request(createTestApp()).post(
       "/businesses/business-1/campaigns/campaign-1/duplicate",
@@ -566,12 +591,70 @@ describe("campaign routes", () => {
     );
   });
 
+  it("recovers an unpublished attempt using its original BullMQ ID", async () => {
+    const db = {
+      campaign: {
+        findMany: mocks.campaignFindMany,
+        updateMany: mocks.campaignUpdateMany,
+      },
+    };
+    mocks.campaignFindMany.mockResolvedValue([
+      {
+        id: "camp",
+        businessId: "biz",
+        ownerId: "own",
+        attemptId: "attempt",
+        sendAt: null,
+      },
+    ]);
+    mocks.campaignUpdateMany.mockResolvedValue({ count: 1 });
+    await recoverCampaignEnqueues(db as any, { add: mocks.queueAdd });
+    expect(mocks.queueAdd).toHaveBeenCalledWith(
+      "send-campaign",
+      expect.objectContaining({ attemptId: "attempt" }),
+      expect.objectContaining({ jobId: "campaign-camp-attempt" }),
+    );
+    expect(mocks.campaignUpdateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { enqueuedAt: expect.any(Date) } }),
+    );
+  });
+  it("rejects cancellation if a retry was claimed while cancelling", async () => {
+    mocks.businessFindUnique.mockResolvedValue({ id: "business-1" });
+    mocks.campaignFindFirst.mockResolvedValue({
+      status: "QUEUED",
+      attemptId: "retry",
+      retryLogIds: ["log"],
+    });
+    mocks.campaignUpdateMany.mockResolvedValue({ count: 0 });
+    const response = await request(createTestApp()).post(
+      "/businesses/business-1/campaigns/campaign-1/cancel",
+    );
+    expect(response.status).toBe(409);
+    expect(mocks.campaignUpdateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ claimedAt: null, attemptId: "retry" }),
+      }),
+    );
+    expect(mocks.queueGetJob).not.toHaveBeenCalled();
+    expect(mocks.campaignRecipientSnapshotDeleteMany).not.toHaveBeenCalled();
+  });
   it("POST /:campaignId/cancel removes delayed job and moves QUEUED campaign back to DRAFT", async () => {
     const removeJob = vi.fn().mockResolvedValue(undefined);
-    mocks.businessFindUnique.mockResolvedValue({ id: "business-1", ownerId: "user-1" });
+    mocks.businessFindUnique.mockResolvedValue({
+      id: "business-1",
+      ownerId: "user-1",
+    });
     mocks.campaignFindFirst
-      .mockResolvedValueOnce({ id: "campaign-1", status: "QUEUED", channel: "EMAIL" })
-      .mockResolvedValueOnce({ id: "campaign-1", status: "DRAFT", channel: "EMAIL" });
+      .mockResolvedValueOnce({
+        id: "campaign-1",
+        status: "QUEUED",
+        channel: "EMAIL",
+      })
+      .mockResolvedValueOnce({
+        id: "campaign-1",
+        status: "DRAFT",
+        channel: "EMAIL",
+      });
     mocks.queueGetJob.mockResolvedValue({
       getState: vi.fn().mockResolvedValue("delayed"),
       remove: removeJob,
@@ -588,18 +671,45 @@ describe("campaign routes", () => {
     expect(response.body.status).toBe("DRAFT");
   });
 
-  it("POST /:campaignId/retry-failed clears failed logs and re-queues only failed recipients", async () => {
-    mocks.businessFindUnique.mockResolvedValue({ id: "business-1", ownerId: "user-1" });
+  it("POST /:campaignId/retry-failed retains failed logs across queue rejection and retry", async () => {
+    mocks.businessFindUnique.mockResolvedValue({
+      id: "business-1",
+      ownerId: "user-1",
+    });
     mocks.campaignFindFirst.mockResolvedValue({
       id: "campaign-1",
       status: "FAILED",
       channel: "EMAIL",
     });
-    mocks.campaignRecipientSnapshotFindMany.mockResolvedValue([{ customerId: "c-1" }]);
-    mocks.messageLogFindMany.mockResolvedValue([{ id: "log-1", customerId: "c-1" }]);
+    mocks.campaignRecipientSnapshotFindMany.mockResolvedValue([
+      { customerId: "c-1" },
+    ]);
+    mocks.messageLogFindMany.mockResolvedValue([
+      {
+        id: "log-1",
+        customerId: "c-1",
+        status: "FAILED",
+        errorMessage: "failed",
+      },
+      { id: "old-success", customerId: "c-1b", status: "SENT" },
+    ]);
     mocks.campaignUpdateMany.mockResolvedValue({ count: 1 });
     mocks.messageLogDeleteMany.mockResolvedValue({ count: 1 });
-    mocks.queueAdd.mockResolvedValue({ id: "retry-job-1" });
+    mocks.queueAdd
+      .mockRejectedValueOnce(new Error("Redis unavailable"))
+      .mockResolvedValue({ id: "retry-job-1" });
+    expect(
+      (
+        await request(createTestApp()).post(
+          "/businesses/business-1/campaigns/campaign-1/retry-failed",
+        )
+      ).status,
+    ).toBe(500);
+    expect(mocks.campaignUpdateMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ status: "FAILED" }),
+      }),
+    );
 
     const response = await request(createTestApp()).post(
       "/businesses/business-1/campaigns/campaign-1/retry-failed",
@@ -607,11 +717,12 @@ describe("campaign routes", () => {
 
     expect(response.status).toBe(200);
     expect(response.body.retryCount).toBe(1);
-    expect(mocks.messageLogDeleteMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: expect.objectContaining({ id: { in: ["log-1"] } }),
-      }),
-    );
+    expect(mocks.messageLogDeleteMany).not.toHaveBeenCalled();
+    const attempts = mocks.campaignUpdateMany.mock.calls
+      .filter(([args]) => args.data.status === "QUEUED")
+      .map(([args]) => args.data);
+    expect(attempts.map((a) => a.retryLogIds)).toEqual([["log-1"], ["log-1"]]);
+    expect(attempts[0].attemptId).not.toBe(attempts[1].attemptId);
     expect(mocks.queueAdd).toHaveBeenCalledWith(
       "send-campaign",
       expect.objectContaining({ campaignId: "campaign-1" }),
