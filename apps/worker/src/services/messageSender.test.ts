@@ -46,7 +46,7 @@ describe("Resend email adapter", () => {
       client: createClient(send),
     });
 
-    await expect(sendEmail(emailInput)).resolves.toEqual({ success: true });
+    await expect(sendEmail(emailInput)).resolves.toEqual({ success: true, providerMessageId: "resend-email-1" });
 
     expect(send).toHaveBeenCalledWith(
       {

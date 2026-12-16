@@ -227,6 +227,7 @@ describe("customer routes", () => {
   mocks.customerFindFirst
     .mockResolvedValueOnce({
       id: "customer-1",
+      email: "alice.updated@example.com",
       emailOptIn: true,
       smsOptIn: false,
       unsubscribedAt: null,
@@ -269,6 +270,7 @@ describe("customer routes", () => {
         id: "customer-1",
         businessId: "business-1",
         ownerId: "user-1",
+        email: "alice.updated@example.com",
       },
       data: expect.objectContaining({
         firstName: "Alice Updated",
@@ -329,6 +331,36 @@ it("POST with no opt-in leaves unsubscribedAt null instead of marking as unsubsc
 
   expect(response.status).toBe(201);
   expect(mocks.customerCreate.mock.calls[0][0].data.unsubscribedAt).toBeNull();
+});
+
+it("refuses to transfer a linked account to another address", async () => {
+  mocks.businessFindUnique.mockResolvedValue({ id: "business-1" });
+  mocks.customerFindFirst.mockResolvedValueOnce({
+    id: "customer-1", email: "old@example.com", userId: "linked-user",
+  }).mockResolvedValueOnce(null);
+  await request(createTestApp())
+    .put("/businesses/business-1/customer/customer-1")
+    .send({ firstName: "Alice", email: "new@example.com" })
+    .expect(409);
+  expect(mocks.customerUpdateMany).not.toHaveBeenCalled();
+});
+
+it.each([0, 1])("only changes unlinked addresses without history and resets consent (updated %i)", async (count) => {
+  mocks.businessFindUnique.mockResolvedValue({ id: "business-1" });
+  mocks.customerFindFirst.mockResolvedValueOnce({
+    id: "customer-1", email: "old@example.com", userId: null, emailOptIn: true,
+  }).mockResolvedValueOnce(null).mockResolvedValueOnce({ id: "customer-1" });
+  mocks.customerUpdateMany.mockResolvedValueOnce({ count });
+  await request(createTestApp())
+    .put("/businesses/business-1/customer/customer-1")
+    .send({ firstName: "Alice", email: "new@example.com", emailOptIn: true })
+    .expect(count ? 200 : 409);
+  expect(mocks.customerUpdateMany).toHaveBeenCalledWith({
+    where: expect.objectContaining({
+      userId: null, email: "old@example.com", pointTransactions: { none: {} }, redemptions: { none: {} },
+    }),
+    data: expect.objectContaining({ emailOptIn: false, unsubscribeToken: expect.any(String) }),
+  });
 });
 
 it("PUT preserves existing unsubscribedAt and does not mark never-opted-in customers as unsubscribed", async () => {
@@ -489,6 +521,7 @@ it("never sends the customer unsubscribe token to the client", async () => {
     expect(response.status).toBe(201);
     expect(response.body).toEqual({ importedCount: 2, skippedDuplicates: 2 });
     expect(mocks.customerCreateMany).toHaveBeenCalledWith({
+      skipDuplicates: true,
       data: expect.arrayContaining([
         expect.objectContaining({ firstName: "Ada", emailOptIn: true, unsubscribedAt: null }),
         expect.objectContaining({ firstName: "Bob", emailOptIn: false, unsubscribedAt: null }),

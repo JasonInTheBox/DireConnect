@@ -576,10 +576,8 @@ test.describe("campaign detail: auto-refresh and failed campaigns", () => {
 
     // One request for that tick plus one more when the polling stopped (see the next test).
     await expect.poll(analyticsGets).toBe(initial + 3);
-    await page.waitForTimeout(300);
     const settled = analyticsGets();
     await page.clock.runFor(60_000);
-    await page.waitForTimeout(300);
     expect(analyticsGets()).toBe(settled);
   });
 
@@ -645,10 +643,10 @@ test.describe("campaign detail: auto-refresh and failed campaigns", () => {
       });
     });
 
+    const refreshed = page.waitForResponse("**/api/businesses/b1/campaigns/k-3/analytics");
     await page.clock.runFor(16_000);
-    // The tick's request is held for 800 ms; keep watching until it has finished.
     await expect.poll(() => gets).toBe(2);
-    await page.waitForTimeout(1_500);
+    await (await refreshed).finished();
     expect(await page.evaluate(() => (window as unknown as { __announced: boolean }).__announced)).toBe(false);
     await expect(page.getByRole("button", { name: "Refresh" })).not.toHaveAttribute("aria-disabled", "true");
 
@@ -709,10 +707,13 @@ test.describe("campaign detail: auto-refresh and failed campaigns", () => {
     // Two more failing ticks: the notices must stay the very same elements, so a screen reader hears
     // them once, not on every attempt.
     for (const tick of [2, 3]) {
+      const responses = Promise.all(["k-3", "k-3/analytics"].map(path =>
+        page.waitForResponse("**/api/businesses/b1/campaigns/" + path)
+      ));
       await page.clock.runFor(16_000);
       await expect.poll(() => analyticsGets).toBe(tick + 1);
       await expect.poll(() => listGets).toBe(tick + 1);
-      await page.waitForTimeout(700);
+      await Promise.all((await responses).map(response => response.finished()));
       await expect(results).toHaveAttribute("data-same-element", "yes");
       await expect(header).toHaveAttribute("data-same-element", "yes");
     }
@@ -770,7 +771,6 @@ test.describe("campaign detail: auto-refresh and failed campaigns", () => {
 
     await notice.getByRole("button", { name: "Try again" }).dblclick();
     await expect.poll(gets).toBe(3);
-    await page.waitForTimeout(300);
     expect(gets()).toBe(3);
     release();
 
@@ -785,7 +785,6 @@ test.describe("campaign detail: auto-refresh and failed campaigns", () => {
     await expect(page.getByText("Refreshing…")).toBeVisible();
     await expect.poll(gets).toBe(3);
     await notice.getByRole("button", { name: "Try again" }).click();
-    await page.waitForTimeout(300);
     expect(gets()).toBe(3);
     release();
 
@@ -831,7 +830,6 @@ test.describe("campaign detail: auto-refresh and failed campaigns", () => {
 
     await expect(page.getByRole("heading", { level: 1, name: "Weekend offer" })).toBeVisible();
     await expect(page.getByText(/queued and waiting to be sent/)).toBeVisible();
-    await page.waitForTimeout(300);
     expect(await page.evaluate(() => (window as unknown as { __noticeSeen: boolean }).__noticeSeen)).toBe(false);
   });
 
@@ -846,7 +844,6 @@ test.describe("campaign detail: auto-refresh and failed campaigns", () => {
     await expect(page.getByRole("region", { name: "Delivery", exact: true })).toContainText("Sent");
 
     await page.clock.runFor(60_000);
-    await page.waitForTimeout(300);
     expect(
       state.requests.filter((request) => request.method === "GET" && request.path.endsWith("/k-4/analytics"))
         .length,

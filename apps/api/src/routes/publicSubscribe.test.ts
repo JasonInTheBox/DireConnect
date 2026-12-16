@@ -53,66 +53,20 @@ describe("public subscribe routes", () => {
     });
   });
 
-  it("POST /:businessId/subscribe requires explicit emailOptIn: true", async () => {
-    const res = await request(createTestApp())
-      .post("/api/public/businesses/b1/subscribe")
-      .send({ firstName: "Alice", email: "alice@example.com", emailOptIn: false });
+  it("requires portal verification for unknown, opted-out and replayed addresses", async () => {
+    const app = createTestApp();
+    mocks.customerFindFirst.mockResolvedValue({ id: "c1", emailOptIn: false, unsubscribedAt: new Date() });
+    for (const email of ["unknown@example.com", "alice@example.com", "alice@example.com"]) {
+      const response = await request(app)
+        .post("/api/public/businesses/b1/subscribe")
+        .send({ firstName: "Replacement", email, emailOptIn: true });
 
-    expect(res.status).toBe(400);
+      expect(response.status).toBe(202);
+      expect(response.body).toEqual({ verificationRequired: true });
+    }
+    expect(mocks.customerFindFirst).not.toHaveBeenCalled();
+    expect(mocks.customerUpdate).not.toHaveBeenCalled();
     expect(mocks.customerCreate).not.toHaveBeenCalled();
-  });
-
-  it("POST /:businessId/subscribe creates a new opted-in customer tagged Web signup", async () => {
-    mocks.businessFindUnique.mockResolvedValue({ id: "b1", ownerId: "u1", name: "Corner Bakery" });
-    mocks.customerFindFirst.mockResolvedValue(null);
-    mocks.customerCreate.mockResolvedValue({ id: "c1" });
-
-    const res = await request(createTestApp())
-      .post("/api/public/businesses/b1/subscribe")
-      .send({ firstName: "Alice", lastName: "Chen", email: "alice@example.com", emailOptIn: true });
-
-    expect(res.status).toBe(201);
-    expect(res.body).toEqual({ subscribed: true, updated: false, businessName: "Corner Bakery" });
-    expect(mocks.customerCreate).toHaveBeenCalledWith({
-      data: expect.objectContaining({
-        ownerId: "u1",
-        businessId: "b1",
-        firstName: "Alice",
-        email: "alice@example.com",
-        emailOptIn: true,
-        unsubscribedAt: null,
-        tags: ["Web signup"],
-      }),
-      select: { id: true },
-    });
-    expect(mocks.notificationCreate).toHaveBeenCalledWith({
-      data: expect.objectContaining({
-        ownerId: "u1",
-        businessId: "b1",
-        customerId: "c1",
-        type: "CUSTOMER_ENROLLED",
-      }),
-    });
-  });
-
-  it("POST /:businessId/subscribe re-opts in an existing customer without creating a duplicate", async () => {
-    mocks.businessFindUnique.mockResolvedValue({ id: "b1", ownerId: "u1", name: "Corner Bakery" });
-    mocks.customerFindFirst.mockResolvedValue({ id: "c1", tags: ["VIP"] });
-    mocks.customerUpdate.mockResolvedValue({ id: "c1" });
-
-    const res = await request(createTestApp())
-      .post("/api/public/businesses/b1/subscribe")
-      .send({ firstName: "Alice", email: "alice@example.com", emailOptIn: true });
-
-    expect(res.status).toBe(200);
-    expect(res.body).toEqual({ subscribed: true, updated: true, businessName: "Corner Bakery" });
-    expect(mocks.customerUpdate).toHaveBeenCalledWith({
-      where: { id: "c1" },
-      data: expect.objectContaining({
-        emailOptIn: true,
-        unsubscribedAt: null,
-        tags: ["VIP", "Web signup"],
-      }),
-    });
+    expect(mocks.notificationCreate).not.toHaveBeenCalled();
   });
 });

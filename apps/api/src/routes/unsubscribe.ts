@@ -77,6 +77,7 @@ export function createUnsubscribeRouter(db: typeof prisma = prisma) {
       where: { unsubscribeToken: req.params.token },
       data: {
         emailOptIn: false,
+        consentOrigin: "unsubscribe",
         smsOptIn: false,
         unsubscribedAt: existing.unsubscribedAt ?? new Date(),
       },

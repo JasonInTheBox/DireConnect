@@ -1,4 +1,4 @@
-import { Router } from "express";
+import { Router, type ErrorRequestHandler } from "express";
 import { prisma } from "@direconnect/db";
 import { createCustomerSchema } from "@direconnect/validation";
 import { validate } from "../middleware/validate.js";
@@ -13,6 +13,14 @@ const PRIVATE_FIELDS = { unsubscribeToken: true } as const;
 function getParam(value: unknown): string | null {
   return typeof value === "string" ? value : null;
 }
+
+// A concurrent enrollment can win after the duplicate check.
+const handleCustomerConflict: ErrorRequestHandler = (error, _req, res, next) => {
+  if (error?.code === "P2002") {
+    return res.status(409).json({ error: "A customer with this email already exists." });
+  }
+  next(error);
+};
 
 export function createCustomerRouter(
   db: typeof prisma = prisma,
@@ -109,7 +117,7 @@ export function createCustomerRouter(
           where: {
             businessId,
             ownerId: req.user!.id,
-            email: { equals: email, mode: "insensitive" },
+            email: email.toLowerCase(),
           },
           select: { id: true },
         });
@@ -136,11 +144,12 @@ export function createCustomerRouter(
           businessId,
           firstName,
           lastName: lastName || null,
-          email: email || null,
+          email: email?.toLowerCase() || null,
           phone: phone || null,
           notes: notes || null,
           tags: tags ?? [],
           emailOptIn: nextEmailOptIn,
+          consentOrigin: "owner",
           smsOptIn: nextSmsOptIn,
           unsubscribedAt: null,
           unsubscribeToken: crypto.randomUUID(),
@@ -185,6 +194,8 @@ export function createCustomerRouter(
         },
         select: {
           id: true,
+          userId: true,
+          email: true,
           emailOptIn: true,
           smsOptIn: true,
           unsubscribedAt: true,
@@ -201,7 +212,7 @@ export function createCustomerRouter(
             id: { not: customerId },
             businessId,
             ownerId: req.user!.id,
-            email: { equals: email, mode: "insensitive" },
+            email: email.toLowerCase(),
           },
           select: { id: true },
         });
@@ -218,7 +229,15 @@ export function createCustomerRouter(
         }
       }
 
-      const nextEmailOptIn = emailOptIn ?? false;
+      const emailChanged = (existingCustomer.email?.trim().toLowerCase() || null)
+        !== (email?.toLowerCase() || null);
+      if (emailChanged && existingCustomer.userId) {
+        return res.status(409).json({
+          error: "This email belongs to a linked account. Create a separate customer for a different address.",
+        });
+      }
+
+      const nextEmailOptIn = emailChanged ? false : emailOptIn ?? false;
       const nextSmsOptIn = smsOptIn ?? false;
       const isSubscribedToAnyChannel = nextEmailOptIn || nextSmsOptIn;
       const wasSubscribedToAnyChannel =
@@ -233,21 +252,38 @@ export function createCustomerRouter(
           id: customerId,
           businessId,
           ownerId: req.user!.id,
+          email: existingCustomer.email,
+          // Check again at write time in case a portal link or loyalty event
+          // was created while the owner was editing the address.
+          ...(emailChanged ? {
+            userId: null,
+            pointTransactions: { none: {} },
+            redemptions: { none: {} },
+          } : {}),
         },
         data: {
+          ...(emailChanged ? { unsubscribeToken: crypto.randomUUID() } : {}),
           firstName,
           lastName: lastName || null,
-          email: email || null,
+          email: email?.toLowerCase() || null,
           phone: phone || null,
           notes: notes || null,
           ...(tags !== undefined ? { tags } : {}),
           emailOptIn: nextEmailOptIn,
+          ...(emailChanged || nextEmailOptIn !== existingCustomer.emailOptIn
+            ? { consentOrigin: "owner" }
+            : {}),
           smsOptIn: nextSmsOptIn,
           unsubscribedAt: nextUnsubscribedAt,
         },
       });
 
       if (result.count === 0) {
+        if (emailChanged) {
+          return res.status(409).json({
+            error: "The record changed or has loyalty history. Reload it or create a separate customer.",
+          });
+        }
         return res.status(404).json({ error: "Customer not found" });
       }
 
@@ -402,7 +438,8 @@ export function createCustomerRouter(
           businessId,
           firstName: row.firstName,
           lastName: row.lastName || null,
-          email: row.email || null,
+          email: normalizedEmail,
+          consentOrigin: "import",
           phone: row.phone || null,
           notes: row.notes || null,
           tags: row.tags ?? [],
@@ -419,15 +456,17 @@ export function createCustomerRouter(
 
       const created = await db.customer.createMany({
         data: parsedRows,
+        skipDuplicates: true,
       });
 
       res.status(201).json({
         importedCount: created.count,
-        skippedDuplicates,
+        skippedDuplicates: skippedDuplicates + parsedRows.length - created.count,
       });
     },
   );
 
+  customerRouter.use(handleCustomerConflict);
   return customerRouter;
 }
 

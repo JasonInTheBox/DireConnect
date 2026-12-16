@@ -4,6 +4,7 @@ WORKDIR /app
 
 COPY package.json package-lock.json ./
 COPY apps/api/package.json ./apps/api/package.json
+COPY apps/customer/package.json ./apps/customer/package.json
 COPY apps/web/package.json ./apps/web/package.json
 COPY apps/worker/package.json ./apps/worker/package.json
 COPY packages/db/package.json ./packages/db/package.json
@@ -18,7 +19,8 @@ RUN npm run generate -w packages/db \
   && npm run build -w packages/db \
   && npm run build -w packages/validation \
   && npm run build -w apps/api \
-  && npm prune --omit=dev
+  && npm prune --omit=dev \
+  && mkdir -p apps/api/node_modules
 
 FROM node:22-alpine AS runner
 
@@ -33,6 +35,7 @@ COPY --from=builder --chown=node:node /app/packages/db/generated ./packages/db/g
 COPY --from=builder --chown=node:node /app/packages/validation/package.json ./packages/validation/package.json
 COPY --from=builder --chown=node:node /app/packages/validation/dist ./packages/validation/dist
 COPY --from=builder --chown=node:node /app/apps/api/package.json ./apps/api/package.json
+COPY --from=builder --chown=node:node /app/apps/api/node_modules ./apps/api/node_modules
 COPY --from=builder --chown=node:node /app/apps/api/dist ./apps/api/dist
 
 USER node

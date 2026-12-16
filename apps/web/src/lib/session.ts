@@ -13,6 +13,6 @@ export function toSessionUser(
   return {
     id: user.id,
     email: user.email ?? null,
-    emailConfirmed: Boolean(user.email_confirmed_at || user.confirmed_at),
+    emailConfirmed: Boolean(user.email_confirmed_at),
   };
 }

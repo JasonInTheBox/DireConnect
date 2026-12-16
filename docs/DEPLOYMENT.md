@@ -118,7 +118,7 @@ The allowlist is a comma-separated list of Supabase Auth user IDs, not email add
 - Supabase user emails must be confirmed before a production campaign can be queued. Enable email confirmation in Supabase Auth settings.
 - A production sender must also be manually approved by adding their Supabase Auth user ID to `CAMPAIGN_SENDER_ALLOWLIST` on Render. Find the ID in Supabase Dashboard → Authentication → Users. Keep the value empty until you approve the first sender; this intentionally blocks all production sends.
 - Campaigns are limited to 10 eligible recipients. The worker independently enforces the same cap.
-- The worker reserves each delivery in Postgres before contacting Resend and enforces rolling limits of 25 messages per account per 24 hours, 100 across the platform per 24 hours, and one campaign email per recipient per 24 hours. Reservations make retries count only once and prevent concurrent jobs from bypassing the limits.
+- The worker reserves each delivery in Postgres before contacting Resend and enforces rolling limits of 25 messages per account per 24 hours, 100 across the platform per 24 hours, and one campaign email per recipient per 24 hours. Pending reservations make automatic retries count only once and prevent concurrent jobs from bypassing the limits.
 - The customer form and API default new records to email opt-out; the operator must explicitly record that the contact agreed to receive promotional email. Existing customer consent values are not changed automatically.
 - These conservative launch caps are source-controlled in `packages/validation/src/campaignSafety.ts`; adjust them only after reviewing abuse and deliverability risks.
 
@@ -131,7 +131,7 @@ Resend's Broadcasts API is designed for an Audience or Segment and manages its o
 - Keep the existing Supabase project, Auth, Postgres data, and schema.
 - Use `DATABASE_URL` with a pooler for application runtime when available. `packages/db/prisma.config.ts` uses `DIRECT_URL` for Prisma CLI commands when set, falling back to `DATABASE_URL`.
 - Sign-up is controlled in Supabase, not in this repository: under Authentication, Sign In / Providers, the "Allow new users to sign up" toggle. The web app reads the project's public Auth settings and shows visitors a "Sign-up is closed" notice (instead of the sign-up form) when the toggle is off; it also shows that notice if Supabase refuses a sign-up. Switching the toggle on or off takes effect without a redeploy.
-- The Prisma schema now defaults `Customer.emailOptIn` to `false`. After deploying the code, run `npm run db:push` manually with the production database URLs to sync this column default. It does not change existing customer rows. Do not reset the production database.
+- Follow the [database and identity upgrade](SECURITY-UPGRADE.md) before deploying. The API and worker require the new schema, indexes, grants and consent triggers.
 - Supabase Free currently includes 500 MB database storage, 1 GB file storage, and 5 GB egress; free projects can pause after one week of inactivity and do not include automatic backups. Monitor actual project usage and keep independent backups for important data. [Supabase pricing](https://supabase.com/pricing)
 
 ## Keeping services awake
@@ -187,7 +187,7 @@ npm run build
 npm run test:e2e
 ```
 
-CI uses dummy configuration and `MESSAGE_MODE=fake`; it never contacts Resend or sends SMS. For a deployment smoke test, verify login, business/customer ownership checks, campaign creation, audience preview, API health, and unsubscribe handling. Run a queued test campaign with fake mode first. For a real test, temporarily set `MESSAGE_MODE=resend` on a worker configured with your Resend API key, and queue exactly one opted-in recipient address that you control. Review the worker's Redis queue first so there are no other waiting campaigns, then return the worker to `MESSAGE_MODE=fake` after confirming the test.
+CI uses disposable services and fake delivery. Run simulated campaigns only in a nonproduction environment with an isolated database and queue. Production rejects fake campaign delivery. For a live smoke test, inspect the queue, allow only an approved sender, and send to one opted-in mailbox you control. Verify delivery, one-click unsubscribe and the consent event before opening access.
 
 ## AWS cutover and manual cleanup
 

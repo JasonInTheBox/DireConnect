@@ -4,6 +4,7 @@
   "description": "",
   "main": "dist/index.js",
   "scripts": {
+    "typecheck": "tsc --noEmit",
     "generate": "prisma generate",
     "db:push": "prisma db push",
     "build": "tsc -p tsconfig.json"

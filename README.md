@@ -73,6 +73,8 @@ npm run db:generate
 npm run build:packages
 ```
 
+Before starting, follow the [database setup and upgrade guide](docs/SECURITY-UPGRADE.md). Public signup links now require a listed, verified business and a verified customer portal account. The guide also covers consent history, campaign monitoring and disposable integration tests.
+
 Run each app in its own terminal:
 
 ```bash

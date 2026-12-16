@@ -80,8 +80,14 @@ generated/
 
 # Playwright output (regenerated on every run)
 playwright-report/
+playwright-report-customer/
 test-results/
 
-# Local tooling state
+# Local tooling state & private review notes
 .superpowers/
-.claude/settings.local.json
+.claude/
+.hallmark/
+.impeccable/
+.playwright-mcp/
+.serena/
+docs/REVIEW-*.md
