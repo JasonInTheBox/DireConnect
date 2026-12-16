@@ -25,8 +25,9 @@ const LINK = "underline decoration-line-strong underline-offset-4 transition-col
 const NAV: Array<[string, string]> = [
   ["How it works", "#how-it-works"],
   ["Features", "#features"],
+  ["Loyalty", "#loyalty"],
   ["Coming next", "#coming-next"],
-  ["Get involved", "#get-involved"],
+  ["Explore", "/customer/explore"],
 ];
 
 const STEPS = [
@@ -153,7 +154,7 @@ export default function Home() {
               Write to the regulars who asked
             </h1>
             <p className="mt-6 max-w-lg text-xl text-muted">
-              Keep a customer list with their consent, send a short email, and see who it reached.
+              Keep a customer list with their consent, send short email campaigns, and reward repeat visits with a loyalty program they can check themselves.
             </p>
             <div className="mt-10 flex flex-wrap gap-3">
               <a href={TRY_MAIL} className={buttonClasses({ variant: "primary", className: `${BIG} shadow-float` })}>
@@ -165,6 +166,17 @@ export default function Home() {
             </div>
             <p className="mt-6 max-w-md text-sm text-muted">
               Accounts are by invitation and free while DireConnect is being tested. The button opens an email to {EMAIL}.
+            </p>
+            <p className="mt-3 text-sm text-muted">
+              Visiting as a customer?{" "}
+              <a href="/customer/explore" className={`font-medium text-ink ${LINK}`}>
+                Explore verified businesses
+              </a>{" "}
+              or{" "}
+              <a href="/customer/login" className={`font-medium text-ink ${LINK}`}>
+                open the customer portal
+              </a>
+              .
             </p>
           </div>
           <div className="min-w-0">
@@ -189,15 +201,25 @@ export default function Home() {
             <p className={LEAD}>Built so a small business can email its customers without spamming anyone.</p>
             <div className="mt-14 grid gap-12 md:grid-cols-3 md:gap-10">
               <FeatureGroup icon="users" title="Consent comes first">
-                <Feature title="Consent on every customer">Customers without consent or an email address are skipped, and the review step says why.</Feature>
-                <Feature title="One-click unsubscribe">Every email carries a link. One confirm and the customer is off every future campaign.</Feature>
+                <Feature title="Consent on every customer">
+                  Customers without consent or an email address are skipped, and the review step says why. Import or export lists cleanly with CSV.
+                </Feature>
+                <Feature title="One-click unsubscribe">
+                  Every email carries a one-click link, and customers can also pause or resume emails anytime from the Customer Portal.
+                </Feature>
               </FeatureGroup>
               <FeatureGroup icon="search" title="Check before it goes">
-                <Feature title="The exact recipient list">See the number and the names of everyone who will receive it.</Feature>
-                <Feature title="Send now or later">Send right away, or pick a date and time that suits your customers.</Feature>
+                <Feature title="Preview & send a test first">
+                  See the exact names of everyone who will receive a campaign, and send a [Test] preview to your own inbox before launching.
+                </Feature>
+                <Feature title="Send now, later, or cancel">
+                  Send right away, schedule for a better time, cancel queued sends back to draft, or duplicate past campaigns.
+                </Feature>
               </FeatureGroup>
               <FeatureGroup icon="dashboard" title="See where it landed">
-                <Feature title="Results for every letter">Sent, failed and pending counts, with a plain reason for every failure.</Feature>
+                <Feature title="Results & one-click retry">
+                  Sent, failed and pending counts, with a plain reason for every failure and one-click retry for failed recipients.
+                </Feature>
                 <Feature title="Small on purpose">
                   While testing: up to {CAMPAIGN_LIMITS.maxRecipientsPerCampaign} recipients a campaign and{" "}
                   {CAMPAIGN_LIMITS.maxEmailsPerRecipientPer24Hours} email per customer a day.
@@ -207,21 +229,93 @@ export default function Home() {
           </div>
         </section>
 
-        <section id="coming-next" className="scroll-mt-20 border-b border-line bg-surface py-28">
+        <section id="loyalty" className="scroll-mt-20 border-y border-line bg-surface py-28">
           <div className={`${WRAP} grid items-center gap-16 lg:grid-cols-[1fr_0.9fr]`}>
             <div>
-              <p className="text-sm font-semibold uppercase tracking-wider text-pop-strong">Coming next · not released yet</p>
-              <h2 className={H2}>Give customers a reason to come back</h2>
-              <p className={LEAD}>Planned features that turn a mailing list into a loyalty program, and bring new faces in through word of mouth.</p>
+              <p className="text-sm font-semibold uppercase tracking-wider text-success">Now live · Business loyalty console</p>
+              <h2 className={H2}>Give regulars a reason to come back</h2>
+              <p className={LEAD}>
+                Turn your customer list into a point-based loyalty program you can run right from the shop counter.
+              </p>
               <ul className="mt-10 space-y-6">
-                <Planned icon="check" title="Loyalty rewards you design">Set your own points and rewards for your business, like a free coffee after five visits.</Planned>
-                <Planned icon="user" title="A rewards portal for customers">Customers check their own points and rewards, without calling you to ask.</Planned>
-                <Planned icon="send" title="SMS notifications, once funded">Text messages cost money to send, so SMS waits until the project has funding.</Planned>
+                <Highlight icon="star" title="Rewards you design">
+                  Build your own rewards catalog with point thresholds, usage terms, exclusions, end dates, and per-customer limits.
+                </Highlight>
+                <Highlight icon="check" title="Quick counter awards & 6-char codes">
+                  Award points in seconds at the register and fulfill customer redemptions by entering their 6-character claim code.
+                </Highlight>
+                <Highlight icon="building" title="Printable counter QR poster">
+                  Print a sign-up poster for your counter so walk-in customers can join your list and check their balance from their phone.
+                </Highlight>
               </ul>
             </div>
             <div className="mx-auto w-full max-w-md">
               <LoyaltyDemo />
+              <p className="mt-3 text-center text-sm text-muted">
+                Try it: record visits, unlock a reward, and issue a 6-character claim code.
+              </p>
             </div>
+          </div>
+        </section>
+
+        <section id="customer-portal" className="scroll-mt-20 border-b border-line bg-canvas py-28">
+          <div className={`${WRAP} grid items-center gap-16 lg:grid-cols-[0.95fr_1.05fr]`}>
+            <div className="order-2 mx-auto w-full max-w-lg lg:order-1">
+              <CustomerPortalPreview />
+            </div>
+            <div className="order-1 lg:order-2">
+              <p className="text-sm font-semibold uppercase tracking-wider text-success">Now live · Customer portal &amp; directory</p>
+              <h2 className={H2}>A home for your customers, too</h2>
+              <p className={LEAD}>
+                Customers can browse verified local businesses, check their points, claim rewards, and manage their own email consent—without calling you to ask.
+              </p>
+              <ul className="mt-10 space-y-6">
+                <Highlight icon="search" title="Public verified business directory">
+                  Businesses are verified before appearing in Explore, where customers can search by name or category and scan QR storefronts.
+                </Highlight>
+                <Highlight icon="user" title="Self-service cards &amp; activity history">
+                  Regulars view per-business loyalty cards, read full reward details, generate claim codes, and review their points history.
+                </Highlight>
+                <Highlight icon="users" title="Two-way email consent controls">
+                  Customers stay in control with per-business and bulk email subscription toggles synced directly with your audience list.
+                </Highlight>
+              </ul>
+              <div className="mt-10 flex flex-wrap gap-3">
+                <a href="/customer/explore" className={buttonClasses({ variant: "primary", className: BIG })}>
+                  <Icon name="search" /> Explore businesses
+                </a>
+                <a href="/customer/login" className={buttonClasses({ variant: "secondary", className: BIG })}>
+                  Customer portal log in
+                </a>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section id="coming-next" className="scroll-mt-20 border-b border-line bg-surface py-28">
+          <div className={WRAP}>
+            <p className="text-sm font-semibold uppercase tracking-wider text-pop-strong">Coming next · not released yet</p>
+            <h2 className={H2}>What we are building next</h2>
+            <p className={LEAD}>
+              Now that email campaigns, loyalty rewards, and the customer portal are live, here is what is next on the roadmap.
+            </p>
+            <ul className="mt-14 grid gap-8 md:grid-cols-2 lg:grid-cols-3">
+              <Planned icon="send" title="SMS notifications, once funded">
+                Text messages cost money to send, so SMS waits until the project has funding. Consent tracking is already built in.
+              </Planned>
+              <Planned icon="users" title="Word-of-mouth &amp; referrals">
+                Let regulars invite a friend and reward both sides when a new customer visits for the first time.
+              </Planned>
+              <Planned icon="clock" title="Automated messages">
+                Welcome notes, birthday treats, and gentle win-back reminders sent automatically on your schedule.
+              </Planned>
+              <Planned icon="edit" title="Rich email templates &amp; formatting">
+                Reusable layouts and styled sections so seasonal announcements look polished with less effort.
+              </Planned>
+              <Planned icon="star" title="POS, QR receipts &amp; wallet passes">
+                Connect with point-of-sale tools or tuck customer loyalty cards straight into Apple and Google Wallet.
+              </Planned>
+            </ul>
           </div>
         </section>
 
@@ -245,7 +339,7 @@ export default function Home() {
                   <Icon name="send" /> Ask for an invite
                 </a>
               </Card>
-              <Card title="Build or design?" text="Next.js, Express, Prisma, BullMQ, Supabase and Resend. Loyalty rewards are the next big piece.">
+              <Card title="Build or design?" text="Next.js, Express, Prisma, BullMQ, Supabase and Resend. Automated messages, referrals, and email templates are up next.">
                 <a href={HELP_MAIL} className={buttonClasses({ variant: "secondary", className: BIG })}>
                   Email to collaborate
                 </a>
@@ -259,12 +353,29 @@ export default function Home() {
       </main>
 
       <footer className="border-t border-line bg-canvas">
-        <div className={`${WRAP} grid gap-10 py-14 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)]`}>
+        <div className={`${WRAP} grid gap-10 py-14 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)]`}>
           <div>
             <BrandMark />
-            <p className="mt-4 max-w-xs text-muted">Customer lists and careful email campaigns for small businesses.</p>
+            <p className="mt-4 max-w-xs text-muted">Customer lists, careful email campaigns, and loyalty rewards for small businesses.</p>
           </div>
-          <FooterLinks title="Product" links={NAV.slice(0, 3)} />
+          <FooterLinks
+            title="Product"
+            links={[
+              ["How it works", "#how-it-works"],
+              ["Features", "#features"],
+              ["Loyalty", "#loyalty"],
+              ["Customer portal", "#customer-portal"],
+              ["Coming next", "#coming-next"],
+            ]}
+          />
+          <FooterLinks
+            title="Portals"
+            links={[
+              ["Explore directory", "/customer/explore"],
+              ["Customer log in", "/customer/login"],
+              ["Business log in", "/login"],
+            ]}
+          />
           <FooterLinks title="Project" links={[["Contact", `mailto:${EMAIL}`], ["GitHub", REPO], ["Get involved", "#get-involved"]]} />
         </div>
         <div className={`${WRAP} border-t border-line py-6 text-sm text-muted`}>
@@ -306,6 +417,81 @@ function DeliveredMark() {
       <span>DELIVERED</span>
       <span className="mt-0.5 border-y border-pop/50 px-1 text-[9px]">NOV 2026</span>
     </span>
+  );
+}
+
+function Highlight({ icon, title, children }: { icon: IconName; title: string; children: ReactNode }) {
+  return (
+    <li className="flex gap-4">
+      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-container bg-accent-soft text-accent">
+        <Icon name={icon} />
+      </span>
+      <div>
+        <h3 className="text-lg font-semibold text-ink">{title}</h3>
+        <p className="mt-1 text-base text-muted">{children}</p>
+      </div>
+    </li>
+  );
+}
+
+function CustomerPortalPreview() {
+  return (
+    <div className="overflow-hidden rounded-container border border-line bg-surface shadow-float">
+      <div aria-hidden="true" className="airmail-edge h-1.5" />
+      <div className="p-6 sm:p-7">
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <p className="font-semibold text-ink">Customer portal</p>
+            <p className="text-sm text-muted">Your enrolled businesses &amp; rewards</p>
+          </div>
+          <span className="rounded-full bg-success-soft px-2.5 py-0.5 text-xs font-semibold text-success">Verified directory</span>
+        </div>
+
+        <div className="mt-5 flex items-center gap-2 rounded-control border border-line-strong bg-canvas/70 px-3 py-2 text-sm text-muted">
+          <Icon name="search" /> Search verified local businesses...
+        </div>
+
+        <ul className="mt-5 space-y-3">
+          <li className="rounded-control border border-line bg-canvas/50 p-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-control bg-accent font-semibold text-accent-ink">
+                  C
+                </span>
+                <div>
+                  <p className="font-semibold text-ink">Corner Bakery</p>
+                  <p className="text-xs text-muted">Bakery · Verified storefront</p>
+                </div>
+              </div>
+              <span className="rounded-full bg-success-soft px-2.5 py-0.5 text-xs font-medium text-success">Emails on</span>
+            </div>
+            <div className="mt-3 flex items-center justify-between border-t border-line pt-3 text-sm">
+              <span className="font-medium text-ink tabular-nums">80 / 100 pts</span>
+              <span className="text-muted">20 pts to Free coffee</span>
+            </div>
+          </li>
+
+          <li className="rounded-control border border-line bg-canvas/50 p-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-control bg-sunken font-semibold text-ink">
+                  R
+                </span>
+                <div>
+                  <p className="font-semibold text-ink">Riverside Florist</p>
+                  <p className="text-xs text-muted">Florist · Verified storefront</p>
+                </div>
+              </div>
+              <span className="rounded-full bg-sunken px-2.5 py-0.5 text-xs font-medium text-muted">Emails paused</span>
+            </div>
+            <div className="mt-3 flex items-center justify-between border-t border-line pt-3 text-sm">
+              <span className="font-medium text-ink tabular-nums">120 pts</span>
+              <span className="font-mono text-xs font-semibold tracking-wider text-accent">Code: RF8M2K</span>
+            </div>
+          </li>
+        </ul>
+      </div>
+    </div>
   );
 }
 

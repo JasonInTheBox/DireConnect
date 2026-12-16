@@ -154,37 +154,71 @@ export function StepsShowcase({ steps }: { steps: Step[] }) {
 
 const GOAL = 100;
 const PER_VISIT = 20;
+const SAMPLE_CLAIM_CODES = ["CB4K9P", "RM7T2X", "NK5W8H"];
 
-/** A preview of the planned loyalty card; nothing here is saved. */
+/** Interactive demo of the live loyalty card & 6-character claim-code flow; nothing here is saved. */
 export function LoyaltyDemo() {
-  const [points, setPoints] = useState(40);
+  const [points, setPoints] = useState(60);
+  const [claimCode, setClaimCode] = useState<string | null>(null);
+  const [codeIndex, setCodeIndex] = useState(0);
   const unlocked = points >= GOAL;
+
+  function handleAction() {
+    if (claimCode) {
+      setClaimCode(null);
+      setPoints(0);
+      setCodeIndex((current) => (current + 1) % SAMPLE_CLAIM_CODES.length);
+      return;
+    }
+    if (unlocked) {
+      setClaimCode(SAMPLE_CLAIM_CODES[codeIndex]);
+      return;
+    }
+    setPoints((current) => Math.min(GOAL, current + PER_VISIT));
+  }
+
+  const badgeText = claimCode ? "Code issued" : unlocked ? "Ready to claim" : "Live feature";
 
   return (
     <div className="rounded-[16px] bg-gradient-to-br from-reward to-reward-deep p-6 text-white shadow-float">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-3">
         <p className="font-semibold">Corner Bakery rewards</p>
-        <span className="rounded-full bg-white px-2.5 py-0.5 text-xs font-semibold text-reward-deep">Preview</span>
+        <span className="rounded-full bg-white px-2.5 py-0.5 text-xs font-semibold text-reward-deep">{badgeText}</span>
       </div>
-      <p className="mt-6 text-5xl font-semibold tabular-nums" aria-live="polite">
-        {Math.min(points, GOAL)} <span className="text-lg font-medium">/ {GOAL} points</span>
-      </p>
-      <div className="mt-4 h-3 overflow-hidden rounded-full bg-white/25">
-        <div
-          className="h-full origin-left rounded-full bg-white transition-transform duration-500"
-          style={{ transform: `scaleX(${Math.min(points, GOAL) / GOAL})` }}
-        />
-      </div>
-      <p className="mt-3 min-h-6 text-sm text-white">
-        {unlocked ? "Free coffee unlocked. Enjoy!" : `${GOAL - points} points to a free coffee`}
-      </p>
+
+      {claimCode ? (
+        <div className="mt-6" aria-live="polite">
+          <p className="text-sm font-medium text-white/85">Free coffee · 100 pts redeemed</p>
+          <div className="mt-3 rounded-control border border-white/30 bg-white/15 px-4 py-3 text-center backdrop-blur-xs">
+            <p className="text-xs uppercase tracking-wider text-white/80">Claim code</p>
+            <p className="mt-1 font-mono text-3xl font-bold tracking-[0.22em] text-white">{claimCode}</p>
+          </div>
+          <p className="mt-3 min-h-6 text-sm text-white/95">Show this 6-character code at the counter to fulfill.</p>
+        </div>
+      ) : (
+        <>
+          <p className="mt-6 text-5xl font-semibold tabular-nums" aria-live="polite">
+            {Math.min(points, GOAL)} <span className="text-lg font-medium">/ {GOAL} points</span>
+          </p>
+          <div className="mt-4 h-3 overflow-hidden rounded-full bg-white/25">
+            <div
+              className="h-full origin-left rounded-full bg-white transition-transform duration-500"
+              style={{ transform: `scaleX(${Math.min(points, GOAL) / GOAL})` }}
+            />
+          </div>
+          <p className="mt-3 min-h-6 text-sm text-white">
+            {unlocked ? "Free coffee unlocked! Claim your code to redeem at the counter." : `${GOAL - points} points to a free coffee`}
+          </p>
+        </>
+      )}
+
       <button
         type="button"
-        onClick={() => setPoints(unlocked ? 0 : points + PER_VISIT)}
-        className="mt-5 inline-flex h-11 items-center gap-2 rounded-control bg-white px-4 font-medium text-reward transition-transform hover:-translate-y-0.5 active:translate-y-0"
+        onClick={handleAction}
+        className="mt-5 inline-flex h-11 cursor-pointer items-center gap-2 rounded-control bg-white px-4 font-medium text-reward transition-transform hover:-translate-y-0.5 active:translate-y-0"
       >
-        <Icon name={unlocked ? "check" : "plus"} />
-        {unlocked ? "Start a new card" : `Record a visit (+${PER_VISIT})`}
+        <Icon name={claimCode ? "check" : unlocked ? "star" : "plus"} />
+        {claimCode ? "Fulfill & start new card" : unlocked ? "Claim reward code" : `Record a visit (+${PER_VISIT})`}
       </button>
     </div>
   );
