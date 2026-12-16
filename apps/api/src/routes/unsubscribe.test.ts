@@ -78,7 +78,7 @@ describe("unsubscribe", () => {
     expect(res.text).toContain("Acme Bakery");
     expect(mocks.updateMany).toHaveBeenCalledWith({
       where: { unsubscribeToken: "token-1" },
-      data: { emailOptIn: false, smsOptIn: false, unsubscribedAt: expect.any(Date) },
+      data: { emailOptIn: false, consentOrigin: "unsubscribe", smsOptIn: false, unsubscribedAt: expect.any(Date) },
     });
   });
 

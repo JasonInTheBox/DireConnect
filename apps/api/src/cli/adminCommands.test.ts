@@ -26,6 +26,16 @@ describe("official backend admin CLI commands", () => {
     vi.resetAllMocks();
   });
 
+  it("requires both keys for consent history", async () => {
+    const findMany = vi.fn().mockResolvedValue([{ createdAt: new Date(), emailOptIn: false, origin: "unsubscribe" }]);
+    const db = { ...mockDb, consentEvent: { findMany } };
+    expect((await runAdminCommand(["consent", "b"], db)).exitCode).toBe(1);
+    expect(findMany).not.toHaveBeenCalled();
+    const result = await runAdminCommand(["consent", "b", "c"], db);
+    expect(result.output).toContain("Opted out  unsubscribe");
+    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { businessId: "b", customerId: "c" } }));
+  });
+
   it("lists pending businesses", async () => {
     mocks.businessFindMany.mockResolvedValue([
       {

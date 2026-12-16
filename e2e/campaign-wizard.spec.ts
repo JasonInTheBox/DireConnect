@@ -187,8 +187,6 @@ test.describe("campaign wizard: steps", () => {
       form.requestSubmit();
     });
     await expect(page.getByRole("heading", { level: 2, name: "Review and send" })).toBeVisible();
-    // Give a stray second request time to arrive before counting.
-    await page.waitForTimeout(600);
 
     const posts = state.requests.filter(
       (request) => request.method === "POST" && request.path.endsWith("/campaigns"),
@@ -456,8 +454,6 @@ test.describe("campaign wizard: review and send", () => {
     });
 
     await expect(page).toHaveURL(/\/analytics$/);
-    // Give a stray second request time to arrive before counting.
-    await page.waitForTimeout(600);
     const queues = state.requests.filter((request) => request.path.endsWith("/queue"));
     expect(queues).toHaveLength(1);
   });

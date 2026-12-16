@@ -10,11 +10,13 @@ export function ShareSignupDialog({
   open,
   businessId,
   businessName,
+  available,
   onClose,
 }: {
   open: boolean;
   businessId: string;
   businessName: string;
+  available: boolean;
   onClose: () => void;
 }) {
   const toast = useToast();
@@ -22,7 +24,7 @@ export function ShareSignupDialog({
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!open || typeof window === "undefined") {
+    if (!available || !open || typeof window === "undefined") {
       return;
     }
     const url = `${window.location.origin}/subscribe/${businessId}`;
@@ -30,7 +32,7 @@ export function ShareSignupDialog({
     QRCode.toDataURL(url, { width: 220, margin: 2 })
       .then(setQrDataUrl)
       .catch(() => setQrDataUrl(null));
-  }, [open, businessId]);
+  }, [available, open, businessId]);
 
   async function copyLink() {
     if (!signupUrl) return;
@@ -57,9 +59,11 @@ export function ShareSignupDialog({
       open={open}
       onClose={onClose}
       title="Share customer signup link"
-      description="Customers who join through this link explicitly opt in to email campaigns and are tagged “Web signup”."
+      description={available
+        ? "Customers verify their email in the portal and choose whether to receive promotional emails."
+        : "Signup links are available once your business is verified and visible in the public directory."}
     >
-      <div className="space-y-4">
+      {available && <div className="space-y-4">
         {qrDataUrl ? (
           <div className="flex flex-col items-center gap-2 rounded-container border border-line bg-canvas p-4">
             {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -71,7 +75,7 @@ export function ShareSignupDialog({
               className="rounded-control bg-white p-1"
             />
             <p className="text-xs text-muted">
-              Print or display this QR code at your counter so regulars can join in seconds.
+              Print or display this QR code at your counter so regulars can open the signup page.
             </p>
           </div>
         ) : null}
@@ -99,7 +103,7 @@ export function ShareSignupDialog({
             Copy link
           </Button>
         </div>
-      </div>
+      </div>}
     </Dialog>
   );
 }

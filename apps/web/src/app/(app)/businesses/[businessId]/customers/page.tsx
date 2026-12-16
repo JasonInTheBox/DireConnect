@@ -61,7 +61,8 @@ function noMatchCopy(query: string, filter: ConsentFilter): { title: string; des
 function CustomersView({ businessId }: { businessId: string }) {
   const { businesses } = useBusinesses();
   const toast = useToast();
-  const businessName = businesses.find((business) => business.id === businessId)?.name ?? "Business";
+  const business = businesses.find((item) => item.id === businessId);
+  const businessName = business?.name ?? "Business";
   const { data, error, slow, refetch } = useApi<Customer[]>(
     `/api/businesses/${businessId}/customers`,
   );
@@ -311,6 +312,7 @@ function CustomersView({ businessId }: { businessId: string }) {
         }}
       />
       <ShareSignupDialog
+        available={business?.verificationStatus === "VERIFIED" && business.isPublic === true}
         open={sharingSignup}
         businessId={businessId}
         businessName={businessName}

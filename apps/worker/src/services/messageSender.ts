@@ -17,6 +17,7 @@ export type SendMessageInput = {
 
 export type SendMessageResult = {
   success: boolean;
+  providerMessageId?: string;
   errorMessage?: string;
   retryable?: boolean;
   retryAfterMs?: number;
@@ -103,7 +104,7 @@ export function createResendEmailSender({
       }
 
       console.info("Resend accepted campaign email", { emailId: result.data.id });
-      return { success: true };
+      return { success: true, providerMessageId: result.data.id };
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : "Resend request failed";
       console.warn("Resend email request failed before a response was received", {

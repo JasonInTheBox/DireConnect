@@ -30,6 +30,7 @@ export type Customer = {
   smsOptIn: boolean;
   unsubscribedAt?: string | null;
   createdAt?: string;
+  updatedAt?: string;
 };
 
 export type CampaignStatus = "DRAFT" | "QUEUED" | "SENT" | "FAILED";
@@ -64,6 +65,11 @@ export type DashboardResponse = {
 };
 
 export type Campaign = {
+  attemptHistory?: Array<{
+    event: "queued" | "retry" | "cancelled" | "started" | "failed" | "sent" | "enqueue_failed";
+    at: string;
+    recipientCount?: number;
+  }>;
   id: string;
   ownerId: string;
   businessId: string;

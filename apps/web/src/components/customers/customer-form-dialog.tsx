@@ -76,6 +76,10 @@ function CustomerForm({
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
+  const addressChanged = customer !== null &&
+    values.email.trim().toLowerCase() !== (customer.email ?? "").trim().toLowerCase();
+  const emailOptIn = !addressChanged && values.emailOptIn;
+
   function update(field: "firstName" | "lastName" | "email" | "phone" | "notes" | "tags") {
     return (event: { target: { value: string } }) =>
       setValues((previous) => ({ ...previous, [field]: event.target.value }));
@@ -100,7 +104,7 @@ function CustomerForm({
       const base = `/api/businesses/${businessId}/customers`;
       await apiFetch<Customer>(customer ? `${base}/${customer.id}` : base, {
         method: customer ? "PUT" : "POST",
-        body: customerPayload(values, customer),
+        body: customerPayload({ ...values, emailOptIn }, customer),
       });
       onSaved();
       toast.success(customer ? "Customer updated" : "Customer added");
@@ -183,11 +187,14 @@ function CustomerForm({
       <CheckboxField
         label="Customer explicitly agreed to receive promotional emails"
         hint={
-          needsReconsentWarning(customer)
+          addressChanged
+            ? "Changing the address clears email consent. Save first, then record consent only after the customer agrees at the new address."
+            : needsReconsentWarning(customer)
             ? "This customer isn’t opted in to email right now (they may have unsubscribed). Only turn this on if they’ve told you they want to hear from you."
             : "Only customers who agreed can receive your email campaigns."
         }
-        checked={values.emailOptIn}
+        checked={emailOptIn}
+        disabled={addressChanged}
         onChange={(event) =>
           setValues((previous) => ({ ...previous, emailOptIn: event.target.checked }))
         }

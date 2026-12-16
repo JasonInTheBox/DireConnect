@@ -1,9 +1,10 @@
 import crypto from "node:crypto";
-import { Router, type Response } from "express";
+import { Router, type ErrorRequestHandler, type Response } from "express";
 import { prisma } from "@direconnect/db";
 import { updatePortalSubscriptionSchema } from "@direconnect/validation";
 import { requireAuth, type AuthenticatedRequest } from "../middleware/requireAuth.js";
 import { validate } from "../middleware/validate.js";
+import { lockCustomerPoints } from "../lib/loyaltyLock.js";
 
 const CLAIM_CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 
@@ -32,7 +33,7 @@ function getVerifiedPortalUser(
     return null;
   }
 
-  const email = req.user.email?.trim();
+  const email = req.user.email?.trim().toLowerCase();
   if (!email) {
     res.status(400).json({ error: "Authenticated account has no email address." });
     return null;
@@ -49,7 +50,8 @@ async function linkCustomerRecordsByEmail(
   await db.customer.updateMany({
     where: {
       userId: null,
-      email: { equals: email, mode: "insensitive" },
+      email,
+      business: { customers: { none: { userId } } },
     },
     data: {
       userId,
@@ -70,7 +72,7 @@ export function createPortalRouter(db: typeof prisma = prisma) {
     await linkCustomerRecordsByEmail(db, user.id, user.email);
 
     const customers = await db.customer.findMany({
-      where: { userId: user.id },
+      where: { email: user.email, userId: user.id },
       orderBy: { createdAt: "desc" },
       select: {
         id: true,
@@ -151,6 +153,7 @@ export function createPortalRouter(db: typeof prisma = prisma) {
     const customer = await db.customer.findFirst({
       where: {
         userId: user.id,
+        email: user.email,
         businessId,
       },
       select: {
@@ -281,6 +284,7 @@ export function createPortalRouter(db: typeof prisma = prisma) {
       const customer = await db.customer.findFirst({
         where: {
           userId: user.id,
+          email: user.email,
           businessId,
         },
         select: { id: true, businessId: true },
@@ -292,9 +296,10 @@ export function createPortalRouter(db: typeof prisma = prisma) {
 
       const { emailOptIn } = req.body as { emailOptIn: boolean };
       const updated = await db.customer.update({
-        where: { id: customer.id },
+        where: { id: customer.id, userId: user.id, email: user.email },
         data: {
           emailOptIn,
+          consentOrigin: "portal",
           unsubscribedAt: emailOptIn ? null : new Date(),
         },
         select: {
@@ -326,10 +331,10 @@ export function createPortalRouter(db: typeof prisma = prisma) {
 
     const business = await db.business.findUnique({
       where: { id: businessId },
-      select: { id: true, ownerId: true, name: true, verificationStatus: true },
+      select: { id: true, ownerId: true, name: true, verificationStatus: true, isPublic: true },
     });
 
-    if (!business) {
+    if (!business?.isPublic) {
       return res.status(404).json({ error: "Business not found" });
     }
 
@@ -344,10 +349,8 @@ export function createPortalRouter(db: typeof prisma = prisma) {
     const existing = await db.customer.findFirst({
       where: {
         businessId: business.id,
-        OR: [
-          { userId: user.id },
-          { email: { equals: user.email, mode: "insensitive" } },
-        ],
+        userId: user.id,
+        email: user.email,
       },
       select: {
         id: true,
@@ -388,6 +391,7 @@ export function createPortalRouter(db: typeof prisma = prisma) {
         lastName: rawLastName,
         email: user.email,
         emailOptIn,
+        consentOrigin: "portal",
         smsOptIn: false,
         unsubscribedAt: emailOptIn ? null : new Date(),
         unsubscribeToken: crypto.randomUUID(),
@@ -440,7 +444,7 @@ export function createPortalRouter(db: typeof prisma = prisma) {
       await linkCustomerRecordsByEmail(db, user.id, user.email);
 
       const customer = await db.customer.findFirst({
-        where: { userId: user.id, businessId },
+        where: { email: user.email, userId: user.id, businessId },
         select: {
           id: true,
           ownerId: true,
@@ -475,7 +479,7 @@ export function createPortalRouter(db: typeof prisma = prisma) {
       }
 
       const outcome = await db.$transaction(async (tx) => {
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`loyalty:points:${customer.id}`}))`;
+        await lockCustomerPoints(tx, customer.id);
 
         if (reward.maxRedemptionsPerCustomer !== null) {
           const priorClaims = await tx.rewardRedemption.count({
@@ -581,7 +585,7 @@ export function createPortalRouter(db: typeof prisma = prisma) {
       await linkCustomerRecordsByEmail(db, user.id, user.email);
 
       const customer = await db.customer.findFirst({
-        where: { userId: user.id, businessId },
+        where: { email: user.email, userId: user.id, businessId },
         select: { id: true },
       });
       if (!customer) {
@@ -609,6 +613,15 @@ export function createPortalRouter(db: typeof prisma = prisma) {
     },
   );
 
+  // A second enrollment may race this request, or the address may already
+  // belong to a different account. Never expose that account's details.
+  const handleConflict: ErrorRequestHandler = (error, _req, res, next) => {
+    if (error?.code === "P2002") {
+      return res.status(409).json({ error: "Enrollment conflict. Refresh your enrollments." });
+    }
+    next(error);
+  };
+  router.use(handleConflict);
   return router;
 }
 

@@ -24,6 +24,12 @@ import { useManualRefresh, useReloadFailed } from "@/lib/useRefreshState";
 
 type LogStatusFilter = "all" | MessageLog["status"];
 
+const eventLabels = {
+  queued: "Queued", retry: "Retry queued", cancelled: "Cancelled",
+  started: "Sending started", failed: "Delivery failed", sent: "Sending completed",
+  enqueue_failed: "Queue unavailable",
+};
+
 const LOG_FILTER_OPTIONS: Array<{ value: LogStatusFilter; label: string }> = [
   { value: "all", label: "All statuses" },
   { value: "SENT", label: "Sent" },
@@ -123,6 +129,19 @@ export default function CampaignDeliveryLogPage() {
   return (
     <div className="space-y-4">
       <RefreshBar refreshing={manual} failed={reloadFailed} earlier="list" onRefresh={refreshByUser} />
+
+      {campaign.attemptHistory?.length ? (
+        <Panel id="attempt-history-heading" title="Campaign history">
+          <ol className="mt-2 max-h-64 divide-y divide-line overflow-auto text-sm">
+            {[...campaign.attemptHistory].reverse().map(({ event, at, recipientCount }, i) => (
+              <li className="flex flex-wrap justify-between gap-2 py-2" key={i}>
+                <span>{eventLabels[event]}{recipientCount !== undefined && ` · ${pluralize(recipientCount, "recipient")}`}</span>
+                <time className="text-muted" dateTime={at}>{formatDateTime(at)}</time>
+              </li>
+            ))}
+          </ol>
+        </Panel>
+      ) : null}
 
       <Panel id="log-limits-heading" title="Why a message can fail">
         <p className="mt-2 text-sm text-muted">

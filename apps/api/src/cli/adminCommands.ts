@@ -32,6 +32,8 @@ export function formatHelp(): string {
     "                                                       Reject a business registration",
     "  owners inspect <ownerId>                             Inspect an owner account & its businesses",
     "  audit [--limit <n>]                                  Show recent admin verification audit log",
+    "  consent <businessId> <customerId>                    Show the latest 100 email consent changes",
+    "  operations                                           Show delivery and enrollment activity",
     "  help                                                 Show this help message",
   ].join("\n");
 }
@@ -44,6 +46,41 @@ export async function runAdminCommand(
 
   if (!group || group === "help" || group === "--help" || group === "-h") {
     return { exitCode: 0, output: formatHelp() };
+  }
+
+  if (group === "consent") {
+    const customerId = rest[0];
+    if (!subcommand || !customerId) {
+      return { exitCode: 1, output: "Usage: consent <businessId> <customerId>" };
+    }
+    const events = await db.consentEvent.findMany({
+      where: { businessId: subcommand, customerId },
+      orderBy: { createdAt: "desc" },
+      take: 100,
+    });
+    return {
+      exitCode: 0,
+      output: events.map(e =>
+        `${e.createdAt.toISOString()}  ${e.emailOptIn ? "Opted in" : "Opted out"}  ${e.origin}`
+      ).join("\n") || "No recorded consent events.",
+    };
+  }
+
+  if (group === "operations") {
+    const hour = new Date(Date.now() - 3600000);
+    const [unpublished, sending, failures, enrollments, complaints] = await Promise.all([
+      db.campaign.count({ where: { status: "QUEUED", claimedAt: null, enqueuedAt: null,
+        attemptId: { not: null }, updatedAt: { lt: new Date(Date.now() - 60000) } } }),
+      db.campaign.count({ where: { status: "QUEUED", claimedAt: { not: null } } }),
+      db.messageLog.count({ where: { status: "FAILED", updatedAt: { gte: hour } } }),
+      db.customer.count({ where: { createdAt: { gte: hour } } }),
+      db.emailSuppression.count({ where: { createdAt: { gte: hour } } }),
+    ]);
+    return { exitCode: 0, output: [
+      `Awaiting queue acknowledgement over one minute: ${unpublished}`,
+      `Sending: ${sending}`,
+      `Last hour: ${failures} failed or skipped deliveries, ${enrollments} new customers, ${complaints} new suppressions`,
+    ].join("\n") };
   }
 
   if (group === "businesses") {

@@ -33,7 +33,6 @@ const mocks = {
   notificationUpdateMany: vi.fn(),
   redemptionFindMany: vi.fn(),
   redemptionFindFirst: vi.fn(),
-  redemptionFindUnique: vi.fn(),
   redemptionUpdate: vi.fn(),
   redemptionUpdateMany: vi.fn(),
 };
@@ -47,8 +46,7 @@ function createTestApp() {
       create: mocks.pointTransactionCreate,
     },
     rewardRedemption: {
-      findUnique: mocks.redemptionFindUnique,
-      update: mocks.redemptionUpdate,
+      updateManyAndReturn: mocks.redemptionUpdate,
     },
   };
   const app = express();
@@ -185,13 +183,12 @@ describe("business loyalty & notifications routes", () => {
       status: "PENDING",
       reward: { title: "Free Latte" },
     });
-    mocks.redemptionFindUnique.mockResolvedValue({ status: "PENDING" });
     mocks.pointTransactionAggregate.mockResolvedValue({ _sum: { points: 140 } });
-    mocks.redemptionUpdate.mockResolvedValue({
+    mocks.redemptionUpdate.mockResolvedValue([{
       id: "red-1",
       claimCode: "DC-XYZ123",
       status: "FULFILLED",
-    });
+    }]);
     mocks.pointTransactionCreate.mockResolvedValue({
       id: "pt-redeem-1",
       points: -100,
@@ -207,6 +204,25 @@ describe("business loyalty & notifications routes", () => {
     expect(res.body.pointsBalance).toBe(40);
     expect(res.body.redemption.status).toBe("FULFILLED");
     expect(mocks.executeRaw).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not debit a claim cancelled after the initial read", async () => {
+    mocks.redemptionFindFirst.mockResolvedValue({
+      id: "red-1", customerId: "c1", claimCode: "XYZ123", pointsCost: 100,
+      status: "PENDING", reward: { title: "Free Latte" },
+    });
+    mocks.pointTransactionAggregate.mockResolvedValue({ _sum: { points: 140 } });
+    mocks.redemptionUpdate.mockResolvedValue([]);
+
+    const res = await request(createTestApp())
+      .post("/api/businesses/b1/redemptions/fulfill-code")
+      .send({ claimCode: "XYZ123" });
+
+    expect(mocks.redemptionUpdate).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: "red-1", status: "PENDING" },
+    }));
+    expect(res.status).toBe(409);
+    expect(mocks.pointTransactionCreate).not.toHaveBeenCalled();
   });
 
   it("persists reward exclusions, terms, expiresAt, and maxRedemptionsPerCustomer", async () => {

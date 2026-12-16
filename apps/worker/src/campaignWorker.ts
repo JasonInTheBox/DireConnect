@@ -4,6 +4,8 @@ import { Redis } from "ioredis";
 import { prisma, reserveCampaignEmailSend } from "@direconnect/db";
 import {
   CAMPAIGN_EMAIL_SAFETY_LIMITS,
+  getCampaignEligibility,
+  isSkippedBeforeSendReason,
   isCampaignSenderApproved,
 } from "@direconnect/validation";
 import { workerEnv } from "./config/env.js";
@@ -18,6 +20,7 @@ initSentry();
 
 export type SendCampaignJobData = {
   campaignId: string;
+  attemptId?: string;
   businessId: string;
   ownerId: string;
 };
@@ -28,6 +31,8 @@ export type SendTestCampaignJobData = SendCampaignJobData & {
 
 type CampaignJobDependencies = {
   db?: typeof prisma;
+  reserveEmail?: typeof reserveCampaignEmailSend;
+  resume?: boolean;
   messageSender?: typeof sendMessage;
   emailHtmlBuilder?: typeof buildCampaignEmailHtml;
   appUrl?: string;
@@ -46,18 +51,6 @@ type CampaignJobResult =
       reason: string;
     };
 
-function isSkippedBeforeSendReason(reason: string | null | undefined) {
-  return Boolean(
-    reason &&
-      (reason.startsWith("Customer does not match campaign audience") ||
-        reason === "Customer does not match target tags" ||
-        reason === "Customer has unsubscribed" ||
-        reason.startsWith("Customer has not opted in to") ||
-        reason.startsWith("Customer has no ") ||
-        reason.startsWith("Customer record is unavailable")),
-  );
-}
-
 export async function processCampaignJob(
   data: SendCampaignJobData,
   dependencies: CampaignJobDependencies = {},
@@ -70,12 +63,15 @@ export async function processCampaignJob(
   const appUrl = (dependencies.appUrl ?? workerEnv.appUrl).replace(/\/+$/, "");
   const now = dependencies.now ?? (() => new Date());
 
+  const attemptId = data.attemptId ?? null;
+  const reserveEmail = dependencies.reserveEmail ?? reserveCampaignEmailSend;
   const campaign = await db.campaign.findFirst({
     where: {
       id: campaignId,
       businessId,
       ownerId,
       status: "QUEUED",
+      attemptId,
     },
     include: {
       business: true,
@@ -98,44 +94,33 @@ export async function processCampaignJob(
 
   const activeCampaign = campaign;
 
-  if (campaign.channel === "SMS") {
-    const errorMessage = "SMS campaigns are temporarily disabled.";
-    let failedCount = 0;
-    let skippedCount = 0;
-
-    for (const snapshot of campaign.recipientSnapshots) {
-      if (snapshot.eligible) failedCount += 1;
-      else skippedCount += 1;
-
-      await db.messageLog.create({
-        data: {
-          ownerId: campaign.ownerId,
-          businessId: campaign.businessId,
-          campaignId: campaign.id,
-          customerId: snapshot.customerId,
-          channel: campaign.channel,
-          recipient: snapshot.recipient ?? "MISSING",
-          status: "FAILED",
-          errorMessage: snapshot.eligible
-            ? errorMessage
-            : snapshot.reason ?? errorMessage,
-          sentAt: null,
-        },
-      });
-    }
-
-    await db.campaign.updateMany({
-      where: {
-        id: campaign.id,
-        businessId: campaign.businessId,
-        ownerId: campaign.ownerId,
-        status: "QUEUED",
+  // The first delivery and cancellation compete for the same unclaimed row.
+  // Only BullMQ redelivery of this same attempt may resume after a crash.
+  const fence = {
+    id: campaignId,
+    ownerId,
+    businessId,
+    attemptId,
+    status: "QUEUED" as const,
+  };
+  const claimedAt = now();
+  const claim = await db.campaign.updateMany({
+    where: {
+      ...fence,
+      claimedAt: dependencies.resume ? campaign.claimedAt : null,
+    },
+    data: {
+      claimedAt,
+      attemptHistory: {
+        push: { event: "started", attemptId, at: claimedAt.toISOString() },
       },
-      data: { status: "FAILED" },
-    });
-
-    return { processed: true, sentCount: 0, failedCount, skippedCount };
-  }
+    },
+  });
+  if (!claim.count)
+    return {
+      processed: false,
+      reason: "Campaign attempt cancelled or already claimed",
+    };
 
   const eligibleRecipientCount = campaign.recipientSnapshots.filter(
     (snapshot) => snapshot.eligible,
@@ -149,10 +134,17 @@ export async function processCampaignJob(
   );
 
   let campaignBlockReason: string | null = null;
-  if (workerEnv.nodeEnv === "production" && workerEnv.messageMode !== "resend") {
-    campaignBlockReason = "Production campaign delivery requires MESSAGE_MODE=resend.";
+  if (campaign.channel === "SMS") {
+    campaignBlockReason = "SMS campaigns are temporarily disabled.";
+  } else if (
+    workerEnv.nodeEnv === "production" &&
+    workerEnv.messageMode !== "resend"
+  ) {
+    campaignBlockReason =
+      "Production campaign delivery requires MESSAGE_MODE=resend.";
   } else if (requiresApprovedSender && !senderApproved) {
-    campaignBlockReason = "Campaign sender is not approved for live email delivery.";
+    campaignBlockReason =
+      "Campaign sender is not approved for live email delivery.";
   } else if (
     eligibleRecipientCount >
     CAMPAIGN_EMAIL_SAFETY_LIMITS.maxRecipientsPerCampaign
@@ -160,74 +152,15 @@ export async function processCampaignJob(
     campaignBlockReason = `Campaign exceeds the ${CAMPAIGN_EMAIL_SAFETY_LIMITS.maxRecipientsPerCampaign}-recipient safety limit.`;
   }
 
-  if (campaignBlockReason) {
-    for (const snapshot of campaign.recipientSnapshots) {
-      await db.messageLog.create({
-        data: {
-          ownerId: campaign.ownerId,
-          businessId: campaign.businessId,
-          campaignId: campaign.id,
-          customerId: snapshot.customerId,
-          channel: campaign.channel,
-          recipient: snapshot.recipient ?? "MISSING",
-          status: "FAILED",
-          errorMessage: snapshot.eligible
-            ? campaignBlockReason
-            : snapshot.reason ?? campaignBlockReason,
-          sentAt: null,
-        },
-      });
-    }
-
-    await db.campaign.updateMany({
-      where: {
-        id: campaign.id,
-        businessId: campaign.businessId,
-        ownerId: campaign.ownerId,
-        status: "QUEUED",
-      },
-      data: { status: "FAILED" },
-    });
-    console.warn("Campaign blocked by delivery safety policy", {
-      campaignId: campaign.id,
-      ownerId: campaign.ownerId,
-      eligibleRecipientCount,
-      reason: campaignBlockReason,
-    });
-    return {
-      processed: true,
-      sentCount: 0,
-      failedCount: eligibleRecipientCount,
-      skippedCount: campaign.recipientSnapshots.length - eligibleRecipientCount,
-    };
-  }
-
-  const [existingLogs, customers] = await Promise.all([
-    db.messageLog.findMany({
-      where: {
-        campaignId: campaign.id,
-        businessId: campaign.businessId,
-        ownerId: campaign.ownerId,
-      },
-      orderBy: { createdAt: "desc" },
-    }),
-    db.customer.findMany({
-      where: {
-        id: { in: campaign.recipientSnapshots.map((snapshot) => snapshot.customerId) },
-        businessId: campaign.businessId,
-        ownerId: campaign.ownerId,
-      },
-    }),
-  ]);
-
-  const latestLogByCustomer = new Map<string, (typeof existingLogs)[number]>();
-  for (const log of existingLogs) {
-    if (!latestLogByCustomer.has(log.customerId)) {
-      latestLogByCustomer.set(log.customerId, log);
-    }
-  }
-
-  const customerById = new Map(customers.map((customer) => [customer.id, customer]));
+  const existingLogs = await db.messageLog.findMany({
+    where: { campaignId, businessId, ownerId },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    distinct: ["customerId"],
+  });
+  const retryLogIds = new Set(campaign.retryLogIds);
+  const latestLogByCustomer = new Map(
+    existingLogs.map((log) => [log.customerId, log]),
+  );
 
   let sentCount = 0;
   let failedCount = 0;
@@ -237,6 +170,7 @@ export async function processCampaignJob(
     customerId: string,
     data: {
       recipient: string;
+      providerMessageId?: string;
       status: "PENDING" | "SENT" | "FAILED";
       errorMessage: string | null;
       sentAt: Date | null;
@@ -251,6 +185,7 @@ export async function processCampaignJob(
 
     const created = await db.messageLog.create({
       data: {
+        attemptId,
         ownerId: activeCampaign.ownerId,
         businessId: activeCampaign.businessId,
         campaignId: activeCampaign.id,
@@ -268,7 +203,10 @@ export async function processCampaignJob(
       sentCount += 1;
       continue;
     }
-    if (priorLog?.status === "FAILED") {
+    if (priorLog?.status === "FAILED" && retryLogIds.has(priorLog.id)) {
+      // A manual retry creates a new log. Automatic retries reuse their reservation.
+      latestLogByCustomer.delete(snapshot.customerId);
+    } else if (priorLog?.status === "FAILED") {
       if (isSkippedBeforeSendReason(priorLog.errorMessage)) skippedCount += 1;
       else failedCount += 1;
       continue;
@@ -279,13 +217,26 @@ export async function processCampaignJob(
       await saveMessageLog(snapshot.customerId, {
         recipient: snapshot.recipient ?? "MISSING",
         status: "FAILED",
-        errorMessage: snapshot.reason ?? "Customer was not eligible at queue time",
+        errorMessage:
+          snapshot.reason ?? "Customer was not eligible at queue time",
         sentAt: null,
       });
       continue;
     }
 
-    const currentCustomer = customerById.get(snapshot.customerId);
+    if (campaignBlockReason) {
+      failedCount += 1;
+      await saveMessageLog(snapshot.customerId, {
+        recipient: snapshot.recipient ?? "MISSING",
+        status: "FAILED",
+        errorMessage: campaignBlockReason,
+        sentAt: null,
+      });
+      continue;
+    }
+    const currentCustomer = await db.customer.findFirst({
+      where: { id: snapshot.customerId, businessId, ownerId },
+    });
     if (!currentCustomer || !currentCustomer.email) {
       skippedCount += 1;
       await saveMessageLog(snapshot.customerId, {
@@ -299,20 +250,28 @@ export async function processCampaignJob(
       continue;
     }
 
-    if (!currentCustomer.emailOptIn || currentCustomer.unsubscribedAt) {
+    const eligibility = getCampaignEligibility(campaign, currentCustomer);
+    const skipReason = currentCustomer.unsubscribedAt
+      ? "Customer has unsubscribed"
+      : !currentCustomer.emailOptIn
+        ? "Customer has not opted in to EMAIL"
+        : currentCustomer.email.trim().toLowerCase() !==
+            snapshot.recipient?.trim().toLowerCase()
+          ? "Customer email address changed"
+          : eligibility.reason;
+    if (skipReason) {
       skippedCount += 1;
       await saveMessageLog(snapshot.customerId, {
-        recipient: currentCustomer.email,
+        recipient: snapshot.recipient ?? "MISSING",
         status: "FAILED",
-        errorMessage: currentCustomer.unsubscribedAt
-          ? "Customer has unsubscribed"
-          : "Customer has not opted in to EMAIL",
+        errorMessage: skipReason,
         sentAt: null,
       });
       continue;
     }
 
-    const unsubscribeToken = currentCustomer.unsubscribeToken ?? snapshot.unsubscribeTokenAtQueue;
+    const unsubscribeToken =
+      currentCustomer.unsubscribeToken ?? snapshot.unsubscribeTokenAtQueue;
     const unsubscribeLink = unsubscribeToken
       ? `${appUrl}/api/unsubscribe/${unsubscribeToken}`
       : null;
@@ -342,42 +301,64 @@ export async function processCampaignJob(
           })
         : undefined;
 
-    // Custom database doubles are used by local unit tests. The production
-    // Prisma singleton always reserves a persistent quota slot before delivery.
-    if (db === prisma) {
-      const reservation = await reserveCampaignEmailSend({
-        ownerId: activeCampaign.ownerId,
-        businessId: activeCampaign.businessId,
+    const reservation = await reserveEmail({
+      attemptId,
+      ownerId: activeCampaign.ownerId,
+      businessId: activeCampaign.businessId,
+      campaignId: activeCampaign.id,
+      customerId: snapshot.customerId,
+      recipient: currentCustomer.email,
+      now: now(),
+      limits: {
+        perAccount: CAMPAIGN_EMAIL_SAFETY_LIMITS.maxEmailsPerAccountPer24Hours,
+        perPlatform:
+          CAMPAIGN_EMAIL_SAFETY_LIMITS.maxEmailsPerPlatformPer24Hours,
+        perRecipient:
+          CAMPAIGN_EMAIL_SAFETY_LIMITS.maxEmailsPerRecipientPer24Hours,
+      },
+    });
+
+    latestLogByCustomer.set(snapshot.customerId, reservation.log);
+
+    if (reservation.status === "already-sent") {
+      sentCount += 1;
+      continue;
+    }
+
+    if (reservation.status === "blocked") {
+      failedCount += 1;
+      console.warn("Campaign recipient blocked by sending limits", {
         campaignId: activeCampaign.id,
-        customerId: snapshot.customerId,
-        recipient: currentCustomer.email,
-        now: now(),
-        limits: {
-          perAccount:
-            CAMPAIGN_EMAIL_SAFETY_LIMITS.maxEmailsPerAccountPer24Hours,
-          perPlatform:
-            CAMPAIGN_EMAIL_SAFETY_LIMITS.maxEmailsPerPlatformPer24Hours,
-          perRecipient:
-            CAMPAIGN_EMAIL_SAFETY_LIMITS.maxEmailsPerRecipientPer24Hours,
-        },
+        ownerId: activeCampaign.ownerId,
+        reason: reservation.reason,
       });
+      continue;
+    }
 
-      latestLogByCustomer.set(snapshot.customerId, reservation.log);
-
-      if (reservation.status === "already-sent") {
-        sentCount += 1;
-        continue;
-      }
-
-      if (reservation.status === "blocked") {
-        failedCount += 1;
-        console.warn("Campaign recipient blocked by sending limits", {
-          campaignId: activeCampaign.id,
-          ownerId: activeCampaign.ownerId,
-          reason: reservation.reason,
-        });
-        continue;
-      }
+    // Quota reservation can wait behind another sender's transaction. Fence the
+    // exact customer version and campaign claim once more before calling mail.
+    const unchanged = await db.customer.findFirst({
+      where: {
+        id: snapshot.customerId,
+        ownerId,
+        businessId,
+        updatedAt: currentCustomer.updatedAt,
+        email: currentCustomer.email,
+        emailOptIn: true,
+        unsubscribedAt: null,
+        business: { campaigns: { some: { ...fence, claimedAt } } },
+      },
+      select: { id: true },
+    });
+    if (!unchanged) {
+      skippedCount++;
+      await saveMessageLog(snapshot.customerId, {
+        recipient: currentCustomer.email,
+        status: "FAILED",
+        errorMessage: "Customer details changed during reservation",
+        sentAt: null,
+      });
+      continue;
     }
 
     const sendResult = await messageSender({
@@ -385,7 +366,9 @@ export async function processCampaignJob(
       recipient: currentCustomer.email,
       subject: personalizedSubject,
       message: messageWithUnsubscribe,
-      idempotencyKey: `campaign-${campaign.id}-customer-${snapshot.customerId}-recipient-${currentCustomer.email}`,
+      idempotencyKey: attemptId
+        ? `campaign-${attemptId}-customer-${snapshot.customerId}`
+        : `campaign-${campaign.id}-customer-${snapshot.customerId}-recipient-${currentCustomer.email}`,
       ...(campaign.business.email ? { replyTo: campaign.business.email } : {}),
       ...(htmlMessage ? { htmlMessage } : {}),
       ...(unsubscribeLink ? { unsubscribeLink } : {}),
@@ -395,14 +378,18 @@ export async function processCampaignJob(
       await saveMessageLog(snapshot.customerId, {
         recipient: currentCustomer.email,
         status: "PENDING",
-        errorMessage: sendResult.errorMessage ?? "Temporary email provider error",
+        errorMessage:
+          sendResult.errorMessage ?? "Temporary email provider error",
         sentAt: null,
       });
 
-      const error = new Error(sendResult.errorMessage ?? "Temporary email provider error") as Error & {
+      const error = new Error(
+        sendResult.errorMessage ?? "Temporary email provider error",
+      ) as Error & {
         retryAfterMs?: number;
       };
-      if (sendResult.retryAfterMs !== undefined) error.retryAfterMs = sendResult.retryAfterMs;
+      if (sendResult.retryAfterMs !== undefined)
+        error.retryAfterMs = sendResult.retryAfterMs;
       throw error;
     }
 
@@ -411,6 +398,9 @@ export async function processCampaignJob(
 
     await saveMessageLog(snapshot.customerId, {
       recipient: currentCustomer.email,
+      ...(sendResult.success && sendResult.providerMessageId
+        ? { providerMessageId: sendResult.providerMessageId }
+        : {}),
       status: sendResult.success ? "SENT" : "FAILED",
       errorMessage: sendResult.errorMessage ?? null,
       sentAt: sendResult.success ? now() : null,
@@ -418,14 +408,16 @@ export async function processCampaignJob(
   }
 
   await db.campaign.updateMany({
-    where: {
-      id: campaign.id,
-      businessId: campaign.businessId,
-      ownerId: campaign.ownerId,
-      status: "QUEUED",
-    },
+    where: { ...fence, claimedAt },
     data: {
       status: failedCount > 0 ? "FAILED" : "SENT",
+      attemptHistory: {
+        push: {
+          event: failedCount > 0 ? "failed" : "sent",
+          attemptId,
+          at: now().toISOString(),
+        },
+      },
     },
   });
 
@@ -504,7 +496,10 @@ export async function processTestCampaignJob(
 
   return sendResult.success
     ? { sent: true }
-    : { sent: false, errorMessage: sendResult.errorMessage ?? "Test send failed" };
+    : {
+        sent: false,
+        errorMessage: sendResult.errorMessage ?? "Test send failed",
+      };
 }
 
 export function startCampaignWorker() {
@@ -520,7 +515,7 @@ export function startCampaignWorker() {
         await processTestCampaignJob(job.data as SendTestCampaignJobData);
         return;
       }
-      await processCampaignJob(job.data);
+      await processCampaignJob(job.data, { resume: job.attemptsStarted > 1 });
     },
     {
       connection,
@@ -550,32 +545,48 @@ export function startCampaignWorker() {
       },
       extra: {
         jobId: job?.id,
-        jobData: job?.data,
+        campaignId: job?.data.campaignId,
       },
     });
 
-    if (job && job.attemptsMade >= (job.opts.attempts ?? 1)) {
+    if (
+      job &&
+      job.name === "send-campaign" &&
+      job.attemptsMade >= (job.opts.attempts ?? 1)
+    ) {
       try {
-        await prisma.messageLog.updateMany({
-          where: {
-            campaignId: job.data.campaignId,
-            businessId: job.data.businessId,
-            ownerId: job.data.ownerId,
-            status: "PENDING",
-          },
-          data: {
-            status: "FAILED",
-            errorMessage: error.message,
-          },
-        });
-        await prisma.campaign.updateMany({
-          where: {
-            id: job.data.campaignId,
-            businessId: job.data.businessId,
-            ownerId: job.data.ownerId,
-            status: "QUEUED",
-          },
-          data: { status: "FAILED" },
+        const { campaignId, businessId, ownerId, attemptId = null } = job.data;
+        await prisma.$transaction(async (tx) => {
+          const failed = await tx.campaign.updateMany({
+            where: {
+              id: campaignId,
+              businessId,
+              ownerId,
+              attemptId,
+              status: "QUEUED",
+            },
+            data: {
+              status: "FAILED",
+              attemptHistory: {
+                push: {
+                  event: "failed",
+                  attemptId,
+                  at: new Date().toISOString(),
+                },
+              },
+            },
+          });
+          if (failed.count)
+            await tx.messageLog.updateMany({
+              where: {
+                campaignId,
+                businessId,
+                ownerId,
+                attemptId,
+                status: "PENDING",
+              },
+              data: { status: "FAILED", errorMessage: error.message },
+            });
         });
       } catch (updateError) {
         Sentry.captureException(updateError);

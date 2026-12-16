@@ -1,10 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { processCampaignJob, processTestCampaignJob } from "./campaignWorker.ts";
+import {
+  processCampaignJob,
+  processTestCampaignJob,
+} from "./campaignWorker.ts";
 
 const mocks = {
   campaignFindFirst: vi.fn(),
+  reserveEmail: vi.fn(),
   campaignUpdateMany: vi.fn(),
-  customerFindMany: vi.fn(),
+  customerFindFirst: vi.fn(),
   messageLogFindMany: vi.fn(),
   messageLogCreate: vi.fn(),
   messageLogUpdate: vi.fn(),
@@ -19,7 +23,7 @@ function createMockDb() {
       updateMany: mocks.campaignUpdateMany,
     },
     customer: {
-      findMany: mocks.customerFindMany,
+      findFirst: mocks.customerFindFirst,
     },
     messageLog: {
       findMany: mocks.messageLogFindMany,
@@ -67,7 +71,148 @@ describe("processCampaignJob", () => {
 
     mocks.emailHtmlBuilder.mockReturnValue("<p>Hello customers</p>");
     mocks.messageLogFindMany.mockResolvedValue([]);
-    mocks.customerFindMany.mockResolvedValue([currentCustomer]);
+    mocks.customerFindFirst.mockResolvedValue(currentCustomer);
+    mocks.reserveEmail.mockResolvedValue({
+      status: "reserved",
+      log: { id: "pending" },
+    });
+    mocks.campaignUpdateMany.mockResolvedValue({ count: 1 });
+  });
+
+  const snapshot = {
+    customerId: currentCustomer.id,
+    recipient: currentCustomer.email,
+    eligible: true,
+  };
+  const deps = {
+    db: createMockDb() as any,
+    reserveEmail: mocks.reserveEmail,
+    messageSender: mocks.sendMessage,
+  };
+  it.each(["blocked", "already-sent"])(
+    "honors a %s quota result",
+    async (status) => {
+      mocks.campaignFindFirst.mockResolvedValue({
+        ...baseCampaign,
+        recipientSnapshots: [snapshot],
+      });
+      mocks.reserveEmail.mockResolvedValue({
+        status,
+        log: { id: "quota-log" },
+        reason: "limit",
+      });
+      expect(await processCampaignJob(baseJobData, deps)).toMatchObject({
+        sentCount: status === "blocked" ? 0 : 1,
+        failedCount: status === "blocked" ? 1 : 0,
+      });
+      expect(mocks.sendMessage).not.toHaveBeenCalled();
+      expect(mocks.messageLogUpdate).not.toHaveBeenCalled();
+    },
+  );
+  it("declines delivery if consent changes while reserving quota", async () => {
+    mocks.campaignFindFirst.mockResolvedValue({
+      ...baseCampaign,
+      recipientSnapshots: [snapshot],
+    });
+    mocks.customerFindFirst
+      .mockResolvedValueOnce(currentCustomer)
+      .mockResolvedValueOnce(null);
+    await processCampaignJob(baseJobData, deps);
+    expect(mocks.sendMessage).not.toHaveBeenCalled();
+    expect(mocks.messageLogUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "pending" },
+        data: expect.objectContaining({ status: "FAILED" }),
+      }),
+    );
+  });
+  it("resumes a crashed job with the same attempt and skips completed recipients", async () => {
+    const claimedAt = new Date();
+    mocks.campaignFindFirst.mockResolvedValue({
+      ...baseCampaign,
+      claimedAt,
+      recipientSnapshots: [snapshot],
+    });
+    mocks.messageLogFindMany.mockResolvedValue([
+      { id: "sent", customerId: snapshot.customerId, status: "SENT" },
+    ]);
+    await processCampaignJob(
+      { ...baseJobData, attemptId: "same" },
+      { ...deps, resume: true },
+    );
+    expect(mocks.campaignUpdateMany).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        where: expect.objectContaining({ claimedAt, attemptId: "same" }),
+      }),
+    );
+    expect(mocks.reserveEmail).not.toHaveBeenCalled();
+    expect(mocks.sendMessage).not.toHaveBeenCalled();
+  });
+  it("does not deliver if cancellation won the attempt claim", async () => {
+    mocks.campaignFindFirst.mockResolvedValue({
+      ...baseCampaign,
+      recipientSnapshots: [snapshot],
+    });
+    mocks.campaignUpdateMany.mockResolvedValue({ count: 0 });
+    await processCampaignJob({ ...baseJobData, attemptId: "retry" }, deps);
+    expect(mocks.campaignUpdateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ attemptId: "retry", claimedAt: null }),
+      }),
+    );
+    expect(mocks.reserveEmail).not.toHaveBeenCalled();
+    expect(mocks.sendMessage).not.toHaveBeenCalled();
+  });
+  it.each([
+    { emailOptIn: false },
+    { email: "changed@example.com" },
+    { tags: [] },
+  ])("rechecks the next recipient after a paused send %j", async (change) => {
+    const next = {
+      ...currentCustomer,
+      id: "c2",
+      email: "second@example.com",
+      tags: ["vip"],
+    };
+    mocks.campaignFindFirst.mockResolvedValue({
+      ...baseCampaign,
+      targetTags: ["vip"],
+      retryLogIds: ["old"],
+      recipientSnapshots: [
+        snapshot,
+        { ...snapshot, customerId: next.id, recipient: next.email },
+      ],
+    });
+    mocks.messageLogFindMany.mockResolvedValue([
+      { id: "old", status: "FAILED", customerId: snapshot.customerId },
+    ]);
+    mocks.customerFindFirst.mockImplementation(async ({ where }) =>
+      where.id === next.id
+        ? { ...next }
+        : { ...currentCustomer, tags: ["vip"] },
+    );
+    let release!: () => void;
+    const paused = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    mocks.sendMessage.mockImplementation(async () => {
+      await paused;
+      return { success: true };
+    });
+    const job = processCampaignJob(
+      { ...baseJobData, attemptId: "retry" },
+      deps,
+    );
+    await vi.waitFor(() => expect(mocks.sendMessage).toHaveBeenCalledOnce());
+    Object.assign(next, change);
+    release();
+    expect(await job).toMatchObject({ sentCount: 1, skippedCount: 1 });
+    expect(mocks.reserveEmail).toHaveBeenCalledOnce();
+    expect(mocks.sendMessage).toHaveBeenCalledOnce();
+    expect(mocks.messageLogUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: "pending" } }),
+    );
   });
 
   it("sends a message to an eligible email recipient and creates a SENT log", async () => {
@@ -86,10 +231,12 @@ describe("processCampaignJob", () => {
 
     mocks.sendMessage.mockResolvedValue({
       success: true,
+      providerMessageId: "provider-1",
     });
 
     const result = await processCampaignJob(baseJobData, {
       db: createMockDb() as any,
+      reserveEmail: mocks.reserveEmail,
       messageSender: mocks.sendMessage,
       emailHtmlBuilder: mocks.emailHtmlBuilder,
       appUrl: "http://localhost:4000",
@@ -114,13 +261,10 @@ describe("processCampaignJob", () => {
       }),
     );
 
-    expect(mocks.messageLogCreate).toHaveBeenCalledWith({
+    expect(mocks.messageLogUpdate).toHaveBeenCalledWith({
+      where: { id: "pending" },
       data: expect.objectContaining({
-        ownerId: "user-1",
-        businessId: "business-1",
-        campaignId: "campaign-1",
-        customerId: "customer-1",
-        channel: "EMAIL",
+        providerMessageId: "provider-1",
         recipient: "alice@example.com",
         status: "SENT",
         errorMessage: null,
@@ -134,10 +278,10 @@ describe("processCampaignJob", () => {
         businessId: "business-1",
         ownerId: "user-1",
         status: "QUEUED",
+        attemptId: null,
+        claimedAt: expect.any(Date),
       },
-      data: {
-        status: "SENT",
-      },
+      data: expect.objectContaining({ status: "SENT" }),
     });
   });
 
@@ -157,6 +301,7 @@ describe("processCampaignJob", () => {
 
     const result = await processCampaignJob(baseJobData, {
       db: createMockDb() as any,
+      reserveEmail: mocks.reserveEmail,
       messageSender: mocks.sendMessage,
       emailHtmlBuilder: mocks.emailHtmlBuilder,
       appUrl: "http://localhost:4000",
@@ -203,6 +348,7 @@ describe("processCampaignJob", () => {
 
     const result = await processCampaignJob(baseJobData, {
       db: createMockDb() as any,
+      reserveEmail: mocks.reserveEmail,
       messageSender: mocks.sendMessage,
       emailHtmlBuilder: mocks.emailHtmlBuilder,
       appUrl: "http://localhost:4000",
@@ -213,9 +359,9 @@ describe("processCampaignJob", () => {
     expect(result.failedCount).toBe(1);
     expect(result.skippedCount).toBe(0);
 
-    expect(mocks.messageLogCreate).toHaveBeenCalledWith({
+    expect(mocks.messageLogUpdate).toHaveBeenCalledWith({
+      where: { id: "pending" },
       data: expect.objectContaining({
-        customerId: "customer-1",
         recipient: "alice@example.com",
         status: "FAILED",
         errorMessage: "Resend send failed",
@@ -249,19 +395,21 @@ describe("processCampaignJob", () => {
     await expect(
       processCampaignJob(baseJobData, {
         db: createMockDb() as any,
+        reserveEmail: mocks.reserveEmail,
         messageSender: mocks.sendMessage,
         emailHtmlBuilder: mocks.emailHtmlBuilder,
         appUrl: "http://localhost:4000",
       }),
     ).rejects.toThrow("Resend rate limit reached");
 
-    expect(mocks.messageLogCreate).toHaveBeenCalledWith({
+    expect(mocks.messageLogUpdate).toHaveBeenCalledWith({
+      where: { id: "pending" },
       data: expect.objectContaining({
         status: "PENDING",
         errorMessage: "Resend rate limit reached",
       }),
     });
-    expect(mocks.campaignUpdateMany).not.toHaveBeenCalled();
+    expect(mocks.campaignUpdateMany).toHaveBeenCalledTimes(1);
   });
 
   it("does not send when email consent was withdrawn after queueing", async () => {
@@ -277,12 +425,14 @@ describe("processCampaignJob", () => {
         },
       ],
     });
-    mocks.customerFindMany.mockResolvedValue([
-      { ...currentCustomer, emailOptIn: false },
-    ]);
+    mocks.customerFindFirst.mockResolvedValue({
+      ...currentCustomer,
+      emailOptIn: false,
+    });
 
     const result = await processCampaignJob(baseJobData, {
       db: createMockDb() as any,
+      reserveEmail: mocks.reserveEmail,
       messageSender: mocks.sendMessage,
       emailHtmlBuilder: mocks.emailHtmlBuilder,
     });
@@ -313,6 +463,7 @@ describe("processCampaignJob", () => {
 
     const result = await processCampaignJob(baseJobData, {
       db: createMockDb() as any,
+      reserveEmail: mocks.reserveEmail,
       messageSender: mocks.sendMessage,
     });
 
@@ -326,7 +477,9 @@ describe("processCampaignJob", () => {
       }),
     });
     expect(mocks.campaignUpdateMany).toHaveBeenCalledWith(
-      expect.objectContaining({ data: { status: "FAILED" } }),
+      expect.objectContaining({
+        data: expect.objectContaining({ status: "FAILED" }),
+      }),
     );
   });
 
@@ -335,6 +488,7 @@ describe("processCampaignJob", () => {
 
     const result = await processCampaignJob(baseJobData, {
       db: createMockDb() as any,
+      reserveEmail: mocks.reserveEmail,
       messageSender: mocks.sendMessage,
       emailHtmlBuilder: mocks.emailHtmlBuilder,
       appUrl: "http://localhost:4000",
@@ -367,6 +521,7 @@ describe("processCampaignJob", () => {
 
     await processCampaignJob(baseJobData, {
       db: createMockDb() as any,
+      reserveEmail: mocks.reserveEmail,
       messageSender: mocks.sendMessage,
       emailHtmlBuilder: mocks.emailHtmlBuilder,
       appUrl: "https://api.example.com///",
@@ -395,11 +550,16 @@ describe("processCampaignJob", () => {
 
     const result = await processCampaignJob(baseJobData, {
       db: createMockDb() as any,
+      reserveEmail: mocks.reserveEmail,
       messageSender: mocks.sendMessage,
       emailHtmlBuilder: mocks.emailHtmlBuilder,
     });
 
-    expect(result).toMatchObject({ processed: true, sentCount: 0, failedCount: 11 });
+    expect(result).toMatchObject({
+      processed: true,
+      sentCount: 0,
+      failedCount: 11,
+    });
     expect(mocks.sendMessage).not.toHaveBeenCalled();
     expect(mocks.messageLogCreate).toHaveBeenCalledTimes(11);
     expect(mocks.messageLogCreate).toHaveBeenCalledWith({
@@ -409,7 +569,9 @@ describe("processCampaignJob", () => {
       }),
     });
     expect(mocks.campaignUpdateMany).toHaveBeenCalledWith(
-      expect.objectContaining({ data: { status: "FAILED" } }),
+      expect.objectContaining({
+        data: expect.objectContaining({ status: "FAILED" }),
+      }),
     );
   });
 
@@ -421,6 +583,7 @@ describe("processCampaignJob", () => {
       { ...baseJobData, recipientEmail: "owner@example.com" },
       {
         db: createMockDb() as any,
+        reserveEmail: mocks.reserveEmail,
         messageSender: mocks.sendMessage,
         emailHtmlBuilder: mocks.emailHtmlBuilder,
       },
@@ -457,11 +620,15 @@ describe("processCampaignJob", () => {
         },
       ],
     });
-    mocks.customerFindMany.mockResolvedValue([{ ...currentCustomer, firstName: "Alice" }]);
+    mocks.customerFindFirst.mockResolvedValue({
+      ...currentCustomer,
+      firstName: "Alice",
+    });
     mocks.sendMessage.mockResolvedValue({ success: true });
 
     await processCampaignJob(baseJobData, {
       db: createMockDb() as any,
+      reserveEmail: mocks.reserveEmail,
       messageSender: mocks.sendMessage,
       emailHtmlBuilder: mocks.emailHtmlBuilder,
       appUrl: "http://localhost:4000",
@@ -470,7 +637,9 @@ describe("processCampaignJob", () => {
     expect(mocks.sendMessage).toHaveBeenCalledWith(
       expect.objectContaining({
         subject: "Hi Alice, weekend special!",
-        message: expect.stringContaining("Hello Alice, visit Jason's Test Business soon."),
+        message: expect.stringContaining(
+          "Hello Alice, visit Jason's Test Business soon.",
+        ),
         replyTo: "bakery@example.com",
       }),
     );

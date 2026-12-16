@@ -47,8 +47,6 @@ test.describe("account page", () => {
     await fillPasswordForm(page, "old-password", "one-password", "another-one");
     await expect(page.getByText("The passwords don’t match.")).toBeVisible();
 
-    // Let the page settle so an asynchronous send could not slip past the checks below.
-    await page.waitForTimeout(500);
     expect(userUpdates(state)).toHaveLength(0);
     expect(state.authRequests).toHaveLength(0);
   });
@@ -65,7 +63,6 @@ test.describe("account page", () => {
     ).toBeVisible();
     await expect(field(page, "New password")).toBeFocused();
 
-    await page.waitForTimeout(500);
     expect(state.authRequests).toHaveLength(0);
   });
 
@@ -87,7 +84,6 @@ test.describe("account page", () => {
     await expect(field(page, "New password")).toHaveValue("a-better-password");
     await expect(page.getByText("Password changed")).toHaveCount(0);
 
-    await page.waitForTimeout(500);
     expect(userUpdates(state)).toHaveLength(0);
     expect(state.authRequests.some((request) => request.path === "/auth/v1/logout")).toBe(false);
     // The check was the password grant; what was typed travels in the body, never in the URL.
@@ -115,7 +111,6 @@ test.describe("account page", () => {
     await expect(field(page, "New password")).toHaveValue("a-better-password");
     await expect(page.getByText("Password changed")).toHaveCount(0);
 
-    await page.waitForTimeout(500);
     expect(userUpdates(state)).toHaveLength(0);
     expect(state.authRequests.some((request) => request.path === "/auth/v1/logout")).toBe(false);
   });

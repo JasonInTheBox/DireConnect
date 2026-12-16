@@ -7,6 +7,7 @@ import {
 } from "@direconnect/validation";
 import { requireAuth, type AuthenticatedRequest } from "../middleware/requireAuth.js";
 import { validate } from "../middleware/validate.js";
+import { lockCustomerPoints } from "../lib/loyaltyLock.js";
 
 function getParam(value: unknown): string | null {
   return typeof value === "string" && value.length > 0 ? value : null;
@@ -351,7 +352,7 @@ export function createLoyaltyRouter(db: typeof prisma = prisma) {
 
       const result = await db.$transaction(async (tx) => {
         // Serialize point mutations per customer so concurrent REDEEM calls cannot race negative.
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`loyalty:points:${customerId}`}))`;
+        await lockCustomerPoints(tx, customerId);
 
         const agg = await tx.pointTransaction.aggregate({
           where: { customerId, businessId, ownerId },
@@ -541,18 +542,7 @@ export function createLoyaltyRouter(db: typeof prisma = prisma) {
     }
 
     const txResult = await db.$transaction(async (tx) => {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`loyalty:points:${redemption.customerId}`}))`;
-
-      const current = await tx.rewardRedemption.findUnique({
-        where: { id: redemption.id },
-        select: { status: true },
-      });
-      if (!current || current.status !== "PENDING") {
-        return {
-          status: 400,
-          error: `Claim ${redemption.claimCode} is no longer pending.`,
-        } as const;
-      }
+      await lockCustomerPoints(tx, redemption.customerId);
 
       const agg = await tx.pointTransaction.aggregate({
         where: { customerId: redemption.customerId, businessId, ownerId },
@@ -567,13 +557,19 @@ export function createLoyaltyRouter(db: typeof prisma = prisma) {
         } as const;
       }
 
-      const fulfilled = await tx.rewardRedemption.update({
-        where: { id: redemption.id },
+      const [fulfilled] = await tx.rewardRedemption.updateManyAndReturn({
+        where: { id: redemption.id, status: "PENDING" },
         data: {
           status: "FULFILLED",
           fulfilledAt: new Date(),
         },
       });
+      if (!fulfilled) {
+        return {
+          status: 409,
+          error: `Claim ${redemption.claimCode} is no longer pending.`,
+        } as const;
+      }
 
       const transaction = await tx.pointTransaction.create({
         data: {
