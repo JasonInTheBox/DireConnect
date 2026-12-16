@@ -13,19 +13,39 @@ describe("loyalty validation schemas", () => {
     expect(updatePortalSubscriptionSchema.safeParse({ emailOptIn: "yes" }).success).toBe(false);
   });
 
-  it("validates reward creation and updates", () => {
+  it("validates reward creation and updates including optional details", () => {
     const created = createRewardSchema.safeParse({
       title: "Free Espresso",
       description: "Any single espresso drink",
+      exclusions: "Excludes seasonal specials",
+      terms: "In-store only, one per visit",
+      expiresAt: "2027-12-31",
+      maxRedemptionsPerCustomer: 2,
       pointsRequired: 100,
     });
     expect(created.success).toBe(true);
     if (created.success) {
       expect(created.data.isActive).toBe(true);
+      expect(created.data.exclusions).toBe("Excludes seasonal specials");
+      expect(created.data.maxRedemptionsPerCustomer).toBe(2);
     }
 
     expect(
       createRewardSchema.safeParse({ title: "Free Espresso", pointsRequired: 0 }).success,
+    ).toBe(false);
+    expect(
+      createRewardSchema.safeParse({
+        title: "Free Espresso",
+        pointsRequired: 50,
+        maxRedemptionsPerCustomer: 0,
+      }).success,
+    ).toBe(false);
+    expect(
+      createRewardSchema.safeParse({
+        title: "Free Espresso",
+        pointsRequired: 50,
+        expiresAt: "not-a-date",
+      }).success,
     ).toBe(false);
 
     expect(updateRewardSchema.safeParse({}).success).toBe(false);
