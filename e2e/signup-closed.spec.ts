@@ -44,7 +44,7 @@ test("the landing page asks for an invite and drops the sign up link", async ({ 
 
   await expect(page.getByText("Accounts are by invitation and free while DireConnect is being tested.", { exact: false })).toBeVisible();
   await expect(page.getByRole("link", { name: "Ask for an invite" }).first()).toHaveAttribute("href", /^mailto:/);
-  await expect(page.getByRole("link", { name: "Log in" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Log in", exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "Sign up" })).toHaveCount(0);
 });
 
@@ -70,7 +70,7 @@ test("with sign-ups open the form and both links stay", async ({ page }) => {
   const landingSettings = page.waitForResponse(/auth\/v1\/settings/);
   await page.goto("/");
   await landingSettings;
-  await expect(page.getByRole("link", { name: "Log in" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Log in", exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "Sign up" })).toBeVisible();
   await expect(page.getByRole("note")).toHaveCount(0);
 
@@ -118,7 +118,7 @@ test("while the settings answer is pending, the landing page and login footer of
   const release = await holdSettings(page);
 
   await page.goto("/");
-  await expect(page.getByRole("link", { name: "Log in" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Log in", exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "Sign up" })).toHaveCount(0);
   await expect(page.getByRole("note")).toHaveCount(0);
 
