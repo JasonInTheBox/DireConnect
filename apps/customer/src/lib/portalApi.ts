@@ -23,6 +23,10 @@ export interface PortalReward {
   id: string;
   title: string;
   description: string | null;
+  exclusions?: string | null;
+  terms?: string | null;
+  expiresAt?: string | null;
+  maxRedemptionsPerCustomer?: number | null;
   pointsRequired: number;
 }
 

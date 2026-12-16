@@ -169,13 +169,6 @@ export function Sidebar({
             onNavigate={onNavigate}
           />
         ) : null}
-        <NavGroup
-          heading="Account"
-          entries={[{ href: "/account", label: "Account", icon: "user", exact: true }]}
-          pathname={pathname}
-          collapsed={collapsed}
-          onNavigate={onNavigate}
-        />
       </nav>
 
       <div className={cn("space-y-1 border-t border-line p-3", collapsed && "px-2")}>
@@ -192,6 +185,23 @@ export function Sidebar({
             </span>
           </div>
         )}
+        <Link
+          href="/account"
+          onClick={onNavigate}
+          aria-current={isNavActive(pathname, "/account", true) ? "page" : undefined}
+          aria-label={collapsed ? "Account" : undefined}
+          title={collapsed ? "Account" : undefined}
+          className={cn(
+            "flex h-10 w-full items-center rounded-control text-sm font-medium transition-colors",
+            collapsed ? "justify-center" : "gap-2.5 px-2.5",
+            isNavActive(pathname, "/account", true)
+              ? "bg-surface font-semibold text-accent shadow-card"
+              : "text-ink/80 hover:bg-surface/70 hover:text-ink",
+          )}
+        >
+          <Icon name="user" />
+          {collapsed ? null : "Account"}
+        </Link>
         <ThemeToggle showLabel={!collapsed} className="hover:bg-surface/70" />
         <button
           type="button"

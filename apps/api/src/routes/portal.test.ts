@@ -33,6 +33,7 @@ const mocks = {
   rewardFindFirst: vi.fn(),
   redemptionFindMany: vi.fn(),
   redemptionAggregate: vi.fn(),
+  redemptionCount: vi.fn(),
   redemptionCreate: vi.fn(),
   redemptionUpdateMany: vi.fn(),
   executeRaw: vi.fn(),
@@ -47,6 +48,7 @@ function createTestApp() {
     },
     rewardRedemption: {
       aggregate: mocks.redemptionAggregate,
+      count: mocks.redemptionCount,
       create: mocks.redemptionCreate,
     },
     businessNotification: {
@@ -327,16 +329,18 @@ describe("customer portal routes", () => {
       id: "r1",
       title: "Free Espresso",
       pointsRequired: 100,
+      expiresAt: null,
+      maxRedemptionsPerCustomer: null,
     });
     mocks.pointTransactionAggregate.mockResolvedValue({ _sum: { points: 150 } });
     mocks.redemptionAggregate.mockResolvedValue({ _sum: { pointsCost: 0 } });
-    mocks.redemptionCreate.mockResolvedValue({
+    mocks.redemptionCreate.mockImplementation(async ({ data }: any) => ({
       id: "red-1",
-      rewardId: "r1",
-      claimCode: "DC-ABCDEF",
-      pointsCost: 100,
+      rewardId: data.rewardId,
+      claimCode: data.claimCode,
+      pointsCost: data.pointsCost,
       createdAt: new Date("2026-06-01T00:00:00.000Z"),
-    });
+    }));
     mocks.notificationCreate.mockResolvedValue({ id: "n2" });
 
     const res = await request(createTestApp()).post(
@@ -344,7 +348,7 @@ describe("customer portal routes", () => {
     );
 
     expect(res.status).toBe(201);
-    expect(res.body.redemption.claimCode).toBe("DC-ABCDEF");
+    expect(res.body.redemption.claimCode).toMatch(/^[23456789A-HJ-NP-Z]{6}$/);
     expect(res.body.availablePoints).toBe(50);
     expect(mocks.notificationCreate).toHaveBeenCalledWith({
       data: expect.objectContaining({

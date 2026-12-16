@@ -13,7 +13,7 @@ function generateClaimCode(): string {
   for (let i = 0; i < 6; i++) {
     code += CLAIM_CODE_ALPHABET[bytes[i]! % CLAIM_CODE_ALPHABET.length];
   }
-  return `DC-${code}`;
+  return code;
 }
 
 function getVerifiedPortalUser(
@@ -185,7 +185,7 @@ export function createPortalRouter(db: typeof prisma = prisma) {
       db.pointTransaction.findMany({
         where: { customerId: customer.id },
         orderBy: { createdAt: "desc" },
-        take: 25,
+        take: 200,
         select: {
           id: true,
           points: true,
@@ -198,12 +198,17 @@ export function createPortalRouter(db: typeof prisma = prisma) {
         where: {
           businessId: customer.businessId,
           isActive: true,
+          OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
         },
         orderBy: [{ pointsRequired: "asc" }, { createdAt: "asc" }],
         select: {
           id: true,
           title: true,
           description: true,
+          exclusions: true,
+          terms: true,
+          expiresAt: true,
+          maxRedemptionsPerCustomer: true,
           pointsRequired: true,
         },
       }),
@@ -452,15 +457,40 @@ export function createPortalRouter(db: typeof prisma = prisma) {
 
       const reward = await db.reward.findFirst({
         where: { id: rewardId, businessId, isActive: true },
-        select: { id: true, title: true, pointsRequired: true },
+        select: {
+          id: true,
+          title: true,
+          pointsRequired: true,
+          expiresAt: true,
+          maxRedemptionsPerCustomer: true,
+        },
       });
 
       if (!reward) {
         return res.status(404).json({ error: "Reward not found" });
       }
 
+      if (reward.expiresAt && reward.expiresAt <= new Date()) {
+        return res.status(400).json({ error: `"${reward.title}" has expired.` });
+      }
+
       const outcome = await db.$transaction(async (tx) => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`loyalty:points:${customer.id}`}))`;
+
+        if (reward.maxRedemptionsPerCustomer !== null) {
+          const priorClaims = await tx.rewardRedemption.count({
+            where: {
+              customerId: customer.id,
+              rewardId: reward.id,
+              status: { in: ["PENDING", "FULFILLED"] },
+            },
+          });
+          if (priorClaims >= reward.maxRedemptionsPerCustomer) {
+            return {
+              error: `You have reached the limit of ${reward.maxRedemptionsPerCustomer} claim(s) for "${reward.title}".`,
+            } as const;
+          }
+        }
 
         const [pointsAgg, pendingAgg] = await Promise.all([
           tx.pointTransaction.aggregate({

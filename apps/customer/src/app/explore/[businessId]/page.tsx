@@ -22,6 +22,7 @@ export default function ExploreBusinessDetailPage() {
   const [token, setToken] = useState<string | null>(null);
   const [userEmail, setUserEmail] = useState<string | null>(null);
   const [alreadyEnrolled, setAlreadyEnrolled] = useState(false);
+  const [enrolledPoints, setEnrolledPoints] = useState<number | null>(null);
 
   const [detail, setDetail] = useState<DirectoryBusinessDetail | null>(null);
   const [loading, setLoading] = useState(true);
@@ -56,7 +57,9 @@ export default function ExploreBusinessDetailPage() {
           try {
             const enrollments = await fetchEnrollments(session.access_token);
             if (!active) return;
-            setAlreadyEnrolled(enrollments.some((e) => e.businessId === businessId));
+            const match = enrollments.find((e) => e.businessId === businessId);
+            setAlreadyEnrolled(Boolean(match));
+            setEnrolledPoints(match ? match.pointsBalance : null);
           } catch {
             // Unverified email or transient error; still allow viewing storefront.
           }
@@ -196,6 +199,27 @@ export default function ExploreBusinessDetailPage() {
                               {reward.description}
                             </p>
                           )}
+                          {(reward.expiresAt ||
+                            reward.maxRedemptionsPerCustomer ||
+                            reward.exclusions ||
+                            reward.terms) && (
+                            <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted">
+                              {reward.expiresAt && (
+                                <span>
+                                  Ends {new Date(reward.expiresAt).toLocaleDateString()}
+                                </span>
+                              )}
+                              {reward.maxRedemptionsPerCustomer && (
+                                <span>
+                                  Limit {reward.maxRedemptionsPerCustomer} per customer
+                                </span>
+                              )}
+                              {reward.exclusions && (
+                                <span>Exclusions: {reward.exclusions}</span>
+                              )}
+                              {reward.terms && <span>Terms: {reward.terms}</span>}
+                            </div>
+                          )}
                         </div>
                         <span className="shrink-0 rounded-full bg-reward px-3 py-1 font-mono text-xs font-semibold text-pop-ink">
                           {formatPoints(reward.pointsRequired)} pts
@@ -215,11 +239,21 @@ export default function ExploreBusinessDetailPage() {
                     <p className="text-sm text-muted">
                       You&apos;re already enrolled with {detail.business.name}.
                     </p>
+                    {enrolledPoints !== null && (
+                      <div className="rounded-[var(--radius-control)] bg-reward px-4 py-3 text-pop-ink">
+                        <span className="block text-[10px] uppercase tracking-wider opacity-85">
+                          Your Balance
+                        </span>
+                        <span className="font-mono text-2xl font-semibold">
+                          {formatPoints(enrolledPoints)} pts
+                        </span>
+                      </div>
+                    )}
                     <Link
                       href={`/businesses/${detail.business.id}`}
                       className="inline-flex w-full items-center justify-center rounded-[var(--radius-control)] bg-accent px-4 py-2.5 text-sm font-medium text-accent-ink transition hover:bg-accent-hover"
                     >
-                      Open your loyalty card →
+                      Open your loyalty card &amp; claim →
                     </Link>
                   </div>
                 ) : token ? (

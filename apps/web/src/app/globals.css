@@ -282,3 +282,26 @@ dialog.drawer[open] {
   mix-blend-mode: normal;
 }
 
+/* Customer switcher in Loyalty -> Award or Adjust Points: smooth crossfade + gentle rise. */
+::view-transition-old(loyalty-customer-panel) {
+  animation: loyalty-panel-out 160ms ease-in both;
+}
+
+::view-transition-new(loyalty-customer-panel) {
+  animation: loyalty-panel-in 220ms ease-out both;
+}
+
+@keyframes loyalty-panel-out {
+  to {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+@keyframes loyalty-panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+

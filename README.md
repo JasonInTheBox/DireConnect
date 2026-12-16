@@ -14,15 +14,29 @@ DireConnect is a full-stack customer and email campaign management app for small
   - Audience preview snapshots, delivery logs (searchable/filterable), analytics with partial-failure visibility, and one-click retry for failed recipients
   - RFC 8058 one-click unsubscribe links and branded unsubscribe confirmation pages
 - **Safety & Reliability**: Rolling 24-hour per-account, per-platform, and per-recipient email quotas enforced via PostgreSQL advisory locks; production sender allowlist; `MESSAGE_MODE=fake` simulation for local dev and CI; SMS sending paused while preserving schema/consent data
-- **Customer Portal (`apps/customer`)**: Separate Next.js customer app (port `3001` locally) sharing the Postmark visual system — free customer sign-up with verified-email linking, enrolled businesses dashboard, two-way email campaign subscription toggles, per-business loyalty card & points balance, rewards catalog with progress bars, and points activity history
-- **Operations**: Sentry error reporting, GitHub Actions CI & Playwright E2E checks, and a `/api/keepalive` endpoint for free-tier services
+- **Customer Portal & Public Directory (`apps/customer`)**: Separate Next.js customer app mounted at `/customer` via Next.js Multi-Zones — public `/customer/explore` verified business directory with search/categories, QR-scannable storefronts with live balance preview, enrolled businesses dashboard with two-way & bulk email subscription toggles, per-business loyalty cards, 6-character alphanumeric claim codes with bottom auto-dismissing toasts, rich reward details (exclusions, end dates, usage terms, per-customer limits), and dedicated `/rewards` & paginated `/activities` sub-pages
+- **Business Loyalty Console (`apps/web`)**: Point rewards catalog with details modal and dedicated `/loyalty/rewards` sub-page, fast counter quick-award bar with View Transitions when switching customers, 6-char claim-code fulfillment, printable Counter Sign-Up QR Poster, unread sidebar badge, and dedicated paginated `/loyalty/activities` and `/loyalty/notifications` sub-pages
+- **Campaigns & Pagination**: Business campaigns list with status filtering, search, and configurable pagination (`10`, `25`, `50`, `100` per page, defaulting to `10`)
+- **Operations & Verification**: Backend Admin Verification CLI (`npm run admin`), Sentry error reporting, GitHub Actions CI & Playwright E2E checks (business + customer), and a `/api/keepalive` endpoint for free-tier services
+
+## Live Portal Links (Single Domain via Multi-Zones)
+
+| Surface | Production URL | Local Dev URL |
+| --- | --- | --- |
+| Business Console Login | https://direconnect.app/business/login (or https://direconnect.app/login) | `http://localhost:3000/business/login` |
+| Public Business Directory | https://direconnect.app/customer/explore | `http://localhost:3000/customer/explore` |
+| Customer Portal Login | https://direconnect.app/customer/login | `http://localhost:3000/customer/login` |
+| Customer Sign Up | https://direconnect.app/customer/signup | `http://localhost:3000/customer/signup` |
+| Customer Portal (Direct App) | https://dire-connect-hyqs.vercel.app/customer/explore | `http://localhost:3001/customer/explore` |
 
 ## Architecture & Services
 
+![DireConnect Full-Stack Architecture](docs/architecture.jpg)
+
 | Concern | Service |
 | --- | --- |
-| Business Frontend (`apps/web`) | Next.js (App Router) on Vercel (Hobby plan: personal/non-commercial use) |
-| Customer Frontend (`apps/customer`) | Next.js (App Router) on Vercel (separate project, port `3001` locally) |
+| Business Frontend (`apps/web`) | Next.js (App Router) on Vercel — Business Console + Multi-Zones proxy for `/customer/*` |
+| Customer Frontend (`apps/customer`) | Next.js (App Router, `basePath: "/customer"`) on Vercel (port `3001` locally) |
 | API (`apps/api`) | Express 5 on Render Free web service |
 | Worker (`apps/worker`) | BullMQ worker running beside the API on Render Free |
 | Database & Auth (`packages/db`) | Supabase PostgreSQL + Auth + Prisma |
@@ -86,7 +100,8 @@ npm run admin -- audit
 
 ```bash
 npm test
-npm run test:e2e          # set PLAYWRIGHT_PORT=3100 if port 3000 is in use
+npm run test:e2e          # Business Playwright E2E (set PLAYWRIGHT_PORT=3100 if port 3000 is in use)
+npm run test:e2e:customer # Customer Portal Playwright E2E (set PLAYWRIGHT_CUSTOMER_PORT=3101 if port 3001 is in use)
 npm run build
 ```
 

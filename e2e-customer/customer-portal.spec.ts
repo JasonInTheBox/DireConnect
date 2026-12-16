@@ -233,7 +233,7 @@ test.describe("Customer Portal & Public Directory", () => {
           id: "red-1",
           rewardId: "rew-1",
           rewardTitle: "Free Espresso",
-          claimCode: "DC-TEST01",
+          claimCode: "K7M9P2",
           pointsCost: 100,
           createdAt: new Date().toISOString(),
         };
@@ -267,11 +267,11 @@ test.describe("Customer Portal & Public Directory", () => {
     await page.getByRole("link", { name: /View points & rewards/i }).click();
     await expect(page.getByRole("heading", { name: "Corner Bakery" })).toBeVisible();
     await page.getByRole("button", { name: "Claim reward" }).click();
-    await expect(page.getByText("DC-TEST01", { exact: true })).toBeVisible();
+    await expect(page.getByText("K7M9P2", { exact: true })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Ready to Redeem" })).toBeVisible();
 
     await page.getByRole("button", { name: "Cancel", exact: true }).click();
-    await expect(page.getByText("DC-TEST01", { exact: true })).toHaveCount(0);
+    await expect(page.getByText("K7M9P2", { exact: true })).toHaveCount(0);
     await expect(page.getByText(/released your reserved points/i)).toBeVisible();
   });
 });

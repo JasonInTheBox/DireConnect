@@ -14,11 +14,15 @@ This repo is configured for a Vercel frontend, a Render Express API with the Bul
 
 ## Target architecture
 
+![DireConnect Full-Stack Architecture](./architecture.jpg)
+
 ```text
-Browser -> Vercel Next.js -> Render Express API -> Supabase Postgres/Auth
-                                         |       -> Redis/BullMQ queue
-                                         |
-                                         +-- worker (same Render service) -> Resend (approved senders only)
+Browser (direconnect.app)
+  ├── /business/* -> Vercel Next.js (apps/web)       -> Render Express API -> Supabase Postgres/Auth
+  └── /customer/* -> Multi-Zones -> Vercel (apps/customer)         |       -> Redis/BullMQ queue
+                                                                   |
+                                                                   +-- worker (same Render service) -> Resend
+Local Operator Terminal: npm run admin (direct Postgres via DIRECT_URL, zero public admin endpoints)
 ```
 
 The API can run on Render Free and has `/health` for health checks. Render Free web services sleep after 15 minutes without inbound traffic and can take about a minute to wake. Render background workers are a different, continuously running service type and are not a free compute option, so the worker runs as a second process in the API service (see `startCommand` in `render.yaml`) and restarts itself if it crashes. Clicking Send wakes the API, so the worker processes the campaign right away. It sleeps with the API, though: a retry that BullMQ delays (for example after a Resend rate limit) runs when the service next wakes. If sends must retry on time, move the worker to a paid Render background worker. [Render free service limits](https://render.com/docs/free) · [Render background workers](https://render.com/docs/background-workers)

@@ -192,21 +192,25 @@ enum MessageStatus {
 }
 
 model Reward {
-  id             String   @id @default(uuid())
-  ownerId        String
-  businessId     String
+  id                        String    @id @default(uuid())
+  ownerId                   String
+  businessId                String
 
-  business       Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  business                  Business  @relation(fields: [businessId], references: [id], onDelete: Cascade)
 
-  title          String
-  description    String?
-  pointsRequired Int
-  isActive       Boolean  @default(true)
+  title                     String
+  description               String?
+  exclusions                String?
+  terms                     String?
+  expiresAt                 DateTime?
+  maxRedemptionsPerCustomer Int?
+  pointsRequired            Int
+  isActive                  Boolean   @default(true)
 
-  redemptions    RewardRedemption[]
+  redemptions               RewardRedemption[]
 
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  createdAt                 DateTime  @default(now())
+  updatedAt                 DateTime  @updatedAt
 
   @@index([ownerId])
   @@index([businessId])

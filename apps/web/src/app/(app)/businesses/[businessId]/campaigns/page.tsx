@@ -15,7 +15,6 @@ import { ListSkeleton } from "@/components/ui/skeleton";
 import { EmptyState, ErrorState, RefreshErrorBanner } from "@/components/ui/state";
 import { useToast } from "@/components/ui/toast";
 import { apiFetch } from "@/lib/apiClient";
-import { CAMPAIGNS_PAGE_SIZE } from "@/lib/campaignDisplay";
 import { paginate } from "@/lib/customers";
 import { pluralize } from "@/lib/format";
 import type { Campaign } from "@/lib/types";
@@ -31,6 +30,8 @@ const STATUS_FILTER_OPTIONS: Array<{ value: StatusFilter; label: string }> = [
   { value: "SENT", label: "Sent" },
   { value: "FAILED", label: "Failed" },
 ];
+
+const CAMPAIGN_PAGE_SIZE_OPTIONS = [10, 25, 50, 100];
 
 export default function CampaignsPage() {
   const { businessId } = useParams<{ businessId: string }>();
@@ -52,6 +53,7 @@ function CampaignsView({ businessId }: { businessId: string }) {
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
   const [deleting, setDeleting] = useState<Campaign | null>(null);
 
   const campaigns = data ?? [];
@@ -68,7 +70,7 @@ function CampaignsView({ businessId }: { businessId: string }) {
       campaign.message.toLowerCase().includes(trimmedQuery)
     );
   });
-  const visible = paginate(filtered, page, CAMPAIGNS_PAGE_SIZE);
+  const visible = paginate(filtered, page, pageSize);
   const deliveries = useCampaignDeliveries(businessId, visible.items);
   const hasFilters = trimmedQuery.length > 0 || statusFilter !== "all";
   const countLabel = hasFilters
@@ -200,6 +202,12 @@ function CampaignsView({ businessId }: { businessId: string }) {
                 to={visible.to}
                 total={visible.total}
                 onPageChange={setPage}
+                pageSize={pageSize}
+                pageSizeOptions={CAMPAIGN_PAGE_SIZE_OPTIONS}
+                onPageSizeChange={(nextSize) => {
+                  setPageSize(nextSize);
+                  setPage(1);
+                }}
               />
             </>
           )}

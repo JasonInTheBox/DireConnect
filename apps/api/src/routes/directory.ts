@@ -46,12 +46,18 @@ export function createDirectoryRouter(db: typeof prisma = prisma) {
           _count: {
             select: {
               rewards: {
-                where: { isActive: true },
+                where: {
+                  isActive: true,
+                  OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
+                },
               },
             },
           },
           rewards: {
-            where: { isActive: true },
+            where: {
+              isActive: true,
+              OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
+            },
             orderBy: [{ pointsRequired: "asc" }, { createdAt: "asc" }],
             take: 1,
             select: {
@@ -115,12 +121,19 @@ export function createDirectoryRouter(db: typeof prisma = prisma) {
         location: true,
         website: true,
         rewards: {
-          where: { isActive: true },
+          where: {
+            isActive: true,
+            OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
+          },
           orderBy: [{ pointsRequired: "asc" }, { createdAt: "asc" }],
           select: {
             id: true,
             title: true,
             description: true,
+            exclusions: true,
+            terms: true,
+            expiresAt: true,
+            maxRedemptionsPerCustomer: true,
             pointsRequired: true,
           },
         },

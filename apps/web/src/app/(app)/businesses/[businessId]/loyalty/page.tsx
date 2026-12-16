@@ -1,13 +1,16 @@
 "use client";
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { flushSync } from "react-dom";
+import Link from "next/link";
 import { useParams } from "next/navigation";
 import QRCode from "qrcode";
 import { apiFetch, ApiError } from "@/lib/apiClient";
 import { useBusinesses } from "@/components/shell/businesses-provider";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonClasses } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Dialog } from "@/components/ui/dialog";
 import { PageContainer, PageHeader } from "@/components/ui/page-header";
 import { Panel } from "@/components/ui/panel";
 import { FormError } from "@/components/ui/state";
@@ -17,6 +20,10 @@ interface RewardRecord {
   id: string;
   title: string;
   description: string | null;
+  exclusions: string | null;
+  terms: string | null;
+  expiresAt: string | null;
+  maxRedemptionsPerCustomer: number | null;
   pointsRequired: number;
   isActive: boolean;
 }
@@ -84,8 +91,13 @@ export default function BusinessLoyaltyPage() {
   // Reward form & delete confirm state
   const [rewardTitle, setRewardTitle] = useState("");
   const [rewardDescription, setRewardDescription] = useState("");
+  const [rewardExclusions, setRewardExclusions] = useState("");
+  const [rewardTerms, setRewardTerms] = useState("");
+  const [rewardExpiresAt, setRewardExpiresAt] = useState("");
+  const [rewardMaxClaims, setRewardMaxClaims] = useState("");
   const [rewardPoints, setRewardPoints] = useState("100");
   const [savingReward, setSavingReward] = useState(false);
+  const [selectedReward, setSelectedReward] = useState<RewardRecord | null>(null);
   const [rewardToDelete, setRewardToDelete] = useState<RewardRecord | null>(null);
 
   // Customer points state
@@ -141,15 +153,38 @@ export default function BusinessLoyaltyPage() {
   }, [businessId, selectedCustomerId]);
 
   const loadCustomerPoints = useCallback(
-    async (customerId: string) => {
+    async (customerId: string, animate = false) => {
       if (!businessId || !customerId) return;
       try {
         const data = await apiFetch<{
           pointsBalance: number;
           transactions: PointTransactionRecord[];
         }>(`/api/businesses/${businessId}/customers/${customerId}/points`);
-        setCustomerBalance(data.pointsBalance);
-        setCustomerTransactions(data.transactions);
+
+        const applyState = () => {
+          setCustomerBalance(data.pointsBalance);
+          setCustomerTransactions(data.transactions);
+        };
+
+        const reduced =
+          typeof window !== "undefined" &&
+          window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        const startViewTransition =
+          typeof document !== "undefined"
+            ? (
+                document as Document & {
+                  startViewTransition?: (cb: () => void) => unknown;
+                }
+              ).startViewTransition
+            : undefined;
+
+        if (animate && !reduced && startViewTransition) {
+          startViewTransition.call(document, () => {
+            flushSync(applyState);
+          });
+        } else {
+          applyState();
+        }
       } catch (err) {
         setError(
           err instanceof ApiError ? err.message : "Could not load customer points.",
@@ -165,8 +200,9 @@ export default function BusinessLoyaltyPage() {
 
   useEffect(() => {
     if (selectedCustomerId) {
-      loadCustomerPoints(selectedCustomerId);
+      loadCustomerPoints(selectedCustomerId, customerBalance !== null);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedCustomerId, loadCustomerPoints]);
 
   useEffect(() => {
@@ -210,6 +246,9 @@ export default function BusinessLoyaltyPage() {
     setSavingReward(true);
 
     try {
+      const parsedMaxClaims = rewardMaxClaims.trim()
+        ? Number(rewardMaxClaims.trim())
+        : null;
       const created = await apiFetch<RewardRecord>(
         `/api/businesses/${businessId}/rewards`,
         {
@@ -217,6 +256,10 @@ export default function BusinessLoyaltyPage() {
           body: {
             title: rewardTitle.trim(),
             description: rewardDescription.trim(),
+            exclusions: rewardExclusions.trim(),
+            terms: rewardTerms.trim(),
+            expiresAt: rewardExpiresAt.trim() || null,
+            maxRedemptionsPerCustomer: parsedMaxClaims,
             pointsRequired: Number(rewardPoints),
             isActive: true,
           },
@@ -227,6 +270,10 @@ export default function BusinessLoyaltyPage() {
       );
       setRewardTitle("");
       setRewardDescription("");
+      setRewardExclusions("");
+      setRewardTerms("");
+      setRewardExpiresAt("");
+      setRewardMaxClaims("");
       setRewardPoints("100");
       toast.success(`Added reward “${created.title}”`);
     } catch (err) {
@@ -247,6 +294,7 @@ export default function BusinessLoyaltyPage() {
         },
       );
       setRewards((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+      setSelectedReward((curr) => (curr?.id === updated.id ? updated : curr));
       toast.success(
         updated.isActive
           ? `Activated “${updated.title}”`
@@ -263,6 +311,7 @@ export default function BusinessLoyaltyPage() {
       method: "DELETE",
     });
     setRewards((prev) => prev.filter((r) => r.id !== rewardToDelete.id));
+    setSelectedReward((curr) => (curr?.id === rewardToDelete.id ? null : curr));
     toast.success(`Deleted reward “${rewardToDelete.title}”`);
   }
 
@@ -522,11 +571,12 @@ export default function BusinessLoyaltyPage() {
               <form onSubmit={handleFulfillCode} className="flex items-center gap-2">
                 <input
                   type="text"
+                  maxLength={6}
                   value={claimCodeInput}
                   onChange={(e) => setClaimCodeInput(e.target.value)}
-                  placeholder="DC-XXXXXX"
-                  aria-label="Claim code"
-                  className="h-9 w-36 rounded-control border border-line-strong bg-canvas px-3 font-mono text-xs uppercase text-ink"
+                  placeholder="e.g. K7M9P2"
+                  aria-label="6-character claim code"
+                  className="h-9 w-36 rounded-control border border-line-strong bg-canvas px-3 font-mono text-xs uppercase tracking-wider text-ink"
                 />
                 <Button
                   type="submit"
@@ -620,144 +670,251 @@ export default function BusinessLoyaltyPage() {
                 appear here.
               </p>
             ) : (
-              <ul className="mt-3 divide-y divide-line">
-                {notifications.slice(0, 10).map((n) => (
-                  <li
-                    key={n.id}
-                    className="flex items-center justify-between gap-3 py-2.5 text-sm"
-                  >
-                    <div className="flex items-center gap-2">
-                      {!n.readAt && (
-                        <span
-                          className="h-2 w-2 shrink-0 rounded-full bg-pop"
-                          aria-label="Unread"
-                        />
-                      )}
-                      <span className={n.readAt ? "text-muted" : "font-medium text-ink"}>
-                        {n.message}
+              <>
+                <ul className="mt-3 divide-y divide-line">
+                  {notifications.slice(0, 5).map((n) => (
+                    <li
+                      key={n.id}
+                      className="flex items-center justify-between gap-3 py-2.5 text-sm"
+                    >
+                      <div className="flex items-center gap-2">
+                        {!n.readAt && (
+                          <span
+                            className="h-2 w-2 shrink-0 rounded-full bg-pop"
+                            aria-label="Unread"
+                          />
+                        )}
+                        <span className={n.readAt ? "text-muted" : "font-medium text-ink"}>
+                          {n.message}
+                        </span>
+                      </div>
+                      <span className="shrink-0 text-xs text-muted">
+                        {new Date(n.createdAt).toLocaleDateString()}
                       </span>
-                    </div>
-                    <span className="shrink-0 text-xs text-muted">
-                      {new Date(n.createdAt).toLocaleDateString()}
-                    </span>
-                  </li>
-                ))}
-              </ul>
+                    </li>
+                  ))}
+                </ul>
+                <div className="mt-4 flex items-center justify-between border-t border-line pt-3">
+                  <span className="text-xs text-muted">
+                    Showing latest {Math.min(5, notifications.length)} of{" "}
+                    {notifications.length}
+                  </span>
+                  <Link
+                    href={`/businesses/${businessId}/loyalty/notifications`}
+                    className={buttonClasses({ variant: "secondary", size: "sm" })}
+                  >
+                    See all activities →
+                  </Link>
+                </div>
+              </>
             )}
           </Panel>
 
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2 print:hidden">
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2 lg:items-stretch print:hidden">
             {/* Point Rewards Catalog */}
-            <Panel id="loyalty-rewards" title="Point Rewards Catalog" icon="star">
-              <form
-                onSubmit={handleCreateReward}
-                className="mt-4 space-y-3 rounded-control border border-line bg-canvas/60 p-4"
-              >
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                  <div className="sm:col-span-2">
+            <Panel
+              id="loyalty-rewards"
+              title="Point Rewards Catalog"
+              icon="star"
+              className="flex flex-col"
+            >
+              <div className="mt-4 flex flex-1 flex-col gap-4">
+                <form
+                  onSubmit={handleCreateReward}
+                  className="space-y-3 rounded-control border border-line bg-canvas/60 p-4"
+                >
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    <div className="sm:col-span-2">
+                      <label
+                        htmlFor="rewardTitle"
+                        className="block text-xs font-medium text-ink"
+                      >
+                        Reward title
+                      </label>
+                      <input
+                        id="rewardTitle"
+                        required
+                        value={rewardTitle}
+                        onChange={(e) => setRewardTitle(e.target.value)}
+                        placeholder="Free Espresso"
+                        className="mt-1 block w-full rounded-control border border-line-strong bg-surface px-3 py-1.5 text-sm text-ink"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="rewardPoints"
+                        className="block text-xs font-medium text-ink"
+                      >
+                        Points
+                      </label>
+                      <input
+                        id="rewardPoints"
+                        type="number"
+                        min={1}
+                        required
+                        value={rewardPoints}
+                        onChange={(e) => setRewardPoints(e.target.value)}
+                        className="mt-1 block w-full rounded-control border border-line-strong bg-surface px-3 py-1.5 font-mono text-sm text-ink"
+                      />
+                    </div>
+                  </div>
+                  <div>
                     <label
-                      htmlFor="rewardTitle"
+                      htmlFor="rewardDescription"
                       className="block text-xs font-medium text-ink"
                     >
-                      Reward title
+                      Description (optional)
                     </label>
                     <input
-                      id="rewardTitle"
-                      required
-                      value={rewardTitle}
-                      onChange={(e) => setRewardTitle(e.target.value)}
-                      placeholder="Free Espresso"
+                      id="rewardDescription"
+                      value={rewardDescription}
+                      onChange={(e) => setRewardDescription(e.target.value)}
+                      placeholder="Valid on any single espresso drink"
                       className="mt-1 block w-full rounded-control border border-line-strong bg-surface px-3 py-1.5 text-sm text-ink"
                     />
                   </div>
                   <div>
                     <label
-                      htmlFor="rewardPoints"
+                      htmlFor="rewardExclusions"
                       className="block text-xs font-medium text-ink"
                     >
-                      Points
+                      Exclusions (optional)
                     </label>
                     <input
-                      id="rewardPoints"
-                      type="number"
-                      min={1}
-                      required
-                      value={rewardPoints}
-                      onChange={(e) => setRewardPoints(e.target.value)}
-                      className="mt-1 block w-full rounded-control border border-line-strong bg-surface px-3 py-1.5 font-mono text-sm text-ink"
+                      id="rewardExclusions"
+                      value={rewardExclusions}
+                      onChange={(e) => setRewardExclusions(e.target.value)}
+                      placeholder="Excludes seasonal specials and gift cards"
+                      className="mt-1 block w-full rounded-control border border-line-strong bg-surface px-3 py-1.5 text-sm text-ink"
                     />
                   </div>
-                </div>
-                <div>
-                  <label
-                    htmlFor="rewardDescription"
-                    className="block text-xs font-medium text-ink"
-                  >
-                    Description (optional)
-                  </label>
-                  <input
-                    id="rewardDescription"
-                    value={rewardDescription}
-                    onChange={(e) => setRewardDescription(e.target.value)}
-                    placeholder="Valid on any single espresso drink"
-                    className="mt-1 block w-full rounded-control border border-line-strong bg-surface px-3 py-1.5 text-sm text-ink"
-                  />
-                </div>
-                <Button type="submit" variant="primary" size="sm" loading={savingReward}>
-                  Add reward
-                </Button>
-              </form>
-
-              {rewards.length === 0 ? (
-                <p className="mt-4 text-sm text-muted">No rewards configured yet.</p>
-              ) : (
-                <ul className="mt-4 divide-y divide-line">
-                  {rewards.map((reward) => (
-                    <li
-                      key={reward.id}
-                      className="flex items-start justify-between gap-3 py-3 first:pt-0 last:pb-0"
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <label
+                        htmlFor="rewardExpiresAt"
+                        className="block text-xs font-medium text-ink"
+                      >
+                        End date (optional)
+                      </label>
+                      <input
+                        id="rewardExpiresAt"
+                        type="date"
+                        value={rewardExpiresAt}
+                        onChange={(e) => setRewardExpiresAt(e.target.value)}
+                        className="mt-1 block w-full rounded-control border border-line-strong bg-surface px-3 py-1.5 text-sm text-ink"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="rewardMaxClaims"
+                        className="block text-xs font-medium text-ink"
+                      >
+                        Max claims / customer
+                      </label>
+                      <input
+                        id="rewardMaxClaims"
+                        type="number"
+                        min={1}
+                        value={rewardMaxClaims}
+                        onChange={(e) => setRewardMaxClaims(e.target.value)}
+                        placeholder="Unlimited"
+                        className="mt-1 block w-full rounded-control border border-line-strong bg-surface px-3 py-1.5 font-mono text-sm text-ink"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="rewardTerms"
+                      className="block text-xs font-medium text-ink"
                     >
-                      <div>
-                        <p className="font-medium text-ink">
-                          {reward.title}{" "}
-                          <span className="font-mono text-xs text-pop">
-                            ({reward.pointsRequired} pts)
-                          </span>
-                        </p>
-                        {reward.description && (
-                          <p className="text-xs text-muted">{reward.description}</p>
-                        )}
-                      </div>
-                      <div className="flex shrink-0 items-center gap-2">
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          onClick={() => handleToggleReward(reward)}
-                        >
-                          {reward.isActive ? "Active" : "Paused"}
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => setRewardToDelete(reward)}
-                        >
-                          Delete
-                        </Button>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              )}
+                      Usage terms (optional)
+                    </label>
+                    <input
+                      id="rewardTerms"
+                      value={rewardTerms}
+                      onChange={(e) => setRewardTerms(e.target.value)}
+                      placeholder="In-store only, limit one per visit"
+                      className="mt-1 block w-full rounded-control border border-line-strong bg-surface px-3 py-1.5 text-sm text-ink"
+                    />
+                  </div>
+                  <Button type="submit" variant="primary" size="sm" loading={savingReward}>
+                    Add reward
+                  </Button>
+                </form>
+
+                {/* Fixed-height 3-row preview so adding rewards never stretches the panel */}
+                <div className="h-[132px] overflow-hidden">
+                  {rewards.length === 0 ? (
+                    <div className="flex h-full items-center justify-center rounded-control border border-dashed border-line text-xs text-muted">
+                      No rewards configured yet.
+                    </div>
+                  ) : (
+                    <ul className="divide-y divide-line">
+                      {rewards.slice(0, 3).map((reward) => {
+                        const expired = Boolean(
+                          reward.expiresAt && new Date(reward.expiresAt) <= new Date(),
+                        );
+                        return (
+                          <li key={reward.id}>
+                            <button
+                              type="button"
+                              onClick={() => setSelectedReward(reward)}
+                              className="flex h-11 w-full items-center justify-between gap-3 rounded-control px-2 text-left text-xs transition hover:bg-sunken cursor-pointer"
+                            >
+                              <div className="flex min-w-0 items-center gap-2">
+                                <span
+                                  aria-hidden="true"
+                                  className={`h-2 w-2 shrink-0 rounded-full ${
+                                    expired
+                                      ? "bg-danger"
+                                      : reward.isActive
+                                        ? "bg-success"
+                                        : "bg-muted"
+                                  }`}
+                                />
+                                <span className="truncate font-medium text-ink">
+                                  {reward.title}
+                                </span>
+                              </div>
+                              <span className="shrink-0 font-mono font-semibold text-pop">
+                                {reward.pointsRequired} pts
+                              </span>
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </div>
+
+                <div className="mt-auto flex items-center justify-between border-t border-line pt-3">
+                  <span className="text-xs text-muted">
+                    Showing {Math.min(3, rewards.length)} of {rewards.length}{" "}
+                    {rewards.length === 1 ? "reward" : "rewards"}
+                  </span>
+                  <Link
+                    href={`/businesses/${businessId}/loyalty/rewards`}
+                    className={buttonClasses({ variant: "secondary", size: "sm" })}
+                  >
+                    See all rewards →
+                  </Link>
+                </div>
+              </div>
             </Panel>
 
             {/* Customer Points Ledger */}
-            <Panel id="loyalty-points" title="Award or Adjust Points" icon="users">
+            <Panel
+              id="loyalty-points"
+              title="Award or Adjust Points"
+              icon="users"
+              className="flex flex-col"
+            >
               {customers.length === 0 ? (
-                <p className="mt-4 text-sm text-muted">
+                <div className="mt-4 flex flex-1 items-center justify-center rounded-control border border-dashed border-line p-6 text-sm text-muted">
                   Add or enroll customers before recording points.
-                </p>
+                </div>
               ) : (
-                <div className="mt-4 space-y-4">
+                <div className="mt-4 flex flex-1 flex-col gap-4">
                   <div className="space-y-3">
                     <div>
                       <label
@@ -802,7 +959,10 @@ export default function BusinessLoyaltyPage() {
                           )}
                         </select>
                       </div>
-                      <div className="rounded-control bg-reward px-4 py-2 text-right text-pop-ink">
+                      <div
+                        style={{ viewTransitionName: "loyalty-customer-panel" }}
+                        className="rounded-control bg-reward px-4 py-2 text-right text-pop-ink"
+                      >
                         <span className="block text-[10px] uppercase tracking-wider opacity-85">
                           Balance
                         </span>
@@ -893,30 +1053,56 @@ export default function BusinessLoyaltyPage() {
                     </Button>
                   </form>
 
-                  {customerTransactions.length > 0 && (
-                    <ul className="divide-y divide-line">
-                      {customerTransactions.slice(0, 8).map((tx) => (
-                        <li
-                          key={tx.id}
-                          className="flex items-center justify-between gap-3 py-2 text-xs"
-                        >
-                          <div>
-                            <span className="font-medium text-ink">{tx.reason}</span>
-                            <span className="ml-2 text-muted">
-                              {new Date(tx.createdAt).toLocaleDateString()}
-                            </span>
-                          </div>
-                          <span
-                            className={`font-mono font-semibold ${
-                              tx.points >= 0 ? "text-success" : "text-danger"
-                            }`}
+                  {/* Fixed-height 3-row preview matching Point Rewards Catalog */}
+                  <div className="h-[132px] overflow-hidden">
+                    {customerTransactions.length === 0 ? (
+                      <div className="flex h-full items-center justify-center rounded-control border border-dashed border-line text-xs text-muted">
+                        No points activity for this customer yet.
+                      </div>
+                    ) : (
+                      <ul className="divide-y divide-line">
+                        {customerTransactions.slice(0, 3).map((tx) => (
+                          <li
+                            key={tx.id}
+                            className="flex h-11 items-center justify-between gap-3 px-2 text-xs"
                           >
-                            {tx.points >= 0 ? `+${tx.points}` : tx.points}
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
+                            <div className="flex min-w-0 items-center gap-2">
+                              <span className="truncate font-medium text-ink">
+                                {tx.reason}
+                              </span>
+                              <span className="shrink-0 text-muted">
+                                {new Date(tx.createdAt).toLocaleDateString()}
+                              </span>
+                            </div>
+                            <span
+                              className={`shrink-0 font-mono font-semibold ${
+                                tx.points >= 0 ? "text-success" : "text-danger"
+                              }`}
+                            >
+                              {tx.points >= 0 ? `+${tx.points}` : tx.points} pts
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+
+                  <div className="mt-auto flex items-center justify-between border-t border-line pt-3">
+                    <span className="text-xs text-muted">
+                      Showing latest {Math.min(3, customerTransactions.length)} of{" "}
+                      {customerTransactions.length}
+                    </span>
+                    <Link
+                      href={`/businesses/${businessId}/loyalty/activities${
+                        selectedCustomerId
+                          ? `?customerId=${encodeURIComponent(selectedCustomerId)}`
+                          : ""
+                      }`}
+                      className={buttonClasses({ variant: "secondary", size: "sm" })}
+                    >
+                      See all activities →
+                    </Link>
+                  </div>
                 </div>
               )}
             </Panel>
@@ -982,6 +1168,96 @@ export default function BusinessLoyaltyPage() {
           </section>
         </div>
       )}
+
+      <Dialog
+        open={Boolean(selectedReward)}
+        onClose={() => setSelectedReward(null)}
+        title={selectedReward?.title ?? "Reward details"}
+        description={
+          selectedReward
+            ? `${selectedReward.pointsRequired} points required`
+            : undefined
+        }
+      >
+        {selectedReward ? (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge tone="accent">{selectedReward.pointsRequired} pts</Badge>
+              {selectedReward.expiresAt &&
+              new Date(selectedReward.expiresAt) <= new Date() ? (
+                <Badge tone="danger">Expired</Badge>
+              ) : selectedReward.isActive ? (
+                <Badge tone="success">Active</Badge>
+              ) : (
+                <Badge tone="neutral">Paused</Badge>
+              )}
+            </div>
+
+            <dl className="space-y-2.5 text-sm">
+              {selectedReward.description ? (
+                <div>
+                  <dt className="text-xs font-medium text-muted">Description</dt>
+                  <dd className="mt-0.5 text-ink">{selectedReward.description}</dd>
+                </div>
+              ) : null}
+              <div>
+                <dt className="text-xs font-medium text-muted">End date</dt>
+                <dd className="mt-0.5 text-ink">
+                  {selectedReward.expiresAt
+                    ? new Date(selectedReward.expiresAt).toLocaleDateString()
+                    : "No expiration date"}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs font-medium text-muted">Max claims per customer</dt>
+                <dd className="mt-0.5 text-ink">
+                  {selectedReward.maxRedemptionsPerCustomer
+                    ? `${selectedReward.maxRedemptionsPerCustomer} per customer`
+                    : "Unlimited"}
+                </dd>
+              </div>
+              {selectedReward.exclusions ? (
+                <div>
+                  <dt className="text-xs font-medium text-muted">Exclusions</dt>
+                  <dd className="mt-0.5 text-ink">{selectedReward.exclusions}</dd>
+                </div>
+              ) : null}
+              {selectedReward.terms ? (
+                <div>
+                  <dt className="text-xs font-medium text-muted">Usage terms</dt>
+                  <dd className="mt-0.5 text-ink">{selectedReward.terms}</dd>
+                </div>
+              ) : null}
+            </dl>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-4">
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => handleToggleReward(selectedReward)}
+                >
+                  {selectedReward.isActive ? "Pause reward" : "Activate reward"}
+                </Button>
+                <Button
+                  variant="danger"
+                  size="sm"
+                  onClick={() => {
+                    const target = selectedReward;
+                    setSelectedReward(null);
+                    setRewardToDelete(target);
+                  }}
+                >
+                  Delete
+                </Button>
+              </div>
+              <Button variant="ghost" size="sm" onClick={() => setSelectedReward(null)}>
+                Close
+              </Button>
+            </div>
+          </div>
+        ) : null}
+      </Dialog>
 
       <ConfirmDialog
         open={Boolean(rewardToDelete)}
