@@ -12,6 +12,17 @@ function getParam(value: unknown): string | null {
   return typeof value === "string" && value.length > 0 ? value : null;
 }
 
+function parseExpiresAt(raw: string | null | undefined): Date | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    return new Date(`${trimmed}T23:59:59.999Z`);
+  }
+  const parsed = new Date(trimmed);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
 async function ensureOwnedBusiness(
   db: typeof prisma,
   businessId: string | null,
@@ -74,9 +85,22 @@ export function createLoyaltyRouter(db: typeof prisma = prisma) {
       );
       if (!businessId) return;
 
-      const { title, description, pointsRequired, isActive } = req.body as {
+      const {
+        title,
+        description,
+        exclusions,
+        terms,
+        expiresAt,
+        maxRedemptionsPerCustomer,
+        pointsRequired,
+        isActive,
+      } = req.body as {
         title: string;
         description?: string;
+        exclusions?: string;
+        terms?: string;
+        expiresAt?: string | null;
+        maxRedemptionsPerCustomer?: number | null;
         pointsRequired: number;
         isActive?: boolean;
       };
@@ -87,6 +111,10 @@ export function createLoyaltyRouter(db: typeof prisma = prisma) {
           businessId,
           title,
           description: description || null,
+          exclusions: exclusions || null,
+          terms: terms || null,
+          expiresAt: parseExpiresAt(expiresAt),
+          maxRedemptionsPerCustomer: maxRedemptionsPerCustomer ?? null,
           pointsRequired,
           isActive: isActive ?? true,
         },
@@ -122,9 +150,22 @@ export function createLoyaltyRouter(db: typeof prisma = prisma) {
         return res.status(404).json({ error: "Reward not found" });
       }
 
-      const { title, description, pointsRequired, isActive } = req.body as {
+      const {
+        title,
+        description,
+        exclusions,
+        terms,
+        expiresAt,
+        maxRedemptionsPerCustomer,
+        pointsRequired,
+        isActive,
+      } = req.body as {
         title?: string;
         description?: string | null;
+        exclusions?: string | null;
+        terms?: string | null;
+        expiresAt?: string | null;
+        maxRedemptionsPerCustomer?: number | null;
         pointsRequired?: number;
         isActive?: boolean;
       };
@@ -135,6 +176,14 @@ export function createLoyaltyRouter(db: typeof prisma = prisma) {
           ...(title !== undefined ? { title } : {}),
           ...(description !== undefined
             ? { description: description === "" ? null : description }
+            : {}),
+          ...(exclusions !== undefined
+            ? { exclusions: exclusions === "" ? null : exclusions }
+            : {}),
+          ...(terms !== undefined ? { terms: terms === "" ? null : terms } : {}),
+          ...(expiresAt !== undefined ? { expiresAt: parseExpiresAt(expiresAt) } : {}),
+          ...(maxRedemptionsPerCustomer !== undefined
+            ? { maxRedemptionsPerCustomer }
             : {}),
           ...(pointsRequired !== undefined ? { pointsRequired } : {}),
           ...(isActive !== undefined ? { isActive } : {}),
@@ -169,6 +218,59 @@ export function createLoyaltyRouter(db: typeof prisma = prisma) {
     }
 
     return res.status(204).send();
+  });
+
+  // --- Business-wide Points Activity Log ---
+
+  router.get("/activities", async (req: AuthenticatedRequest, res) => {
+    const ownerId = req.user!.id;
+    const businessId = await ensureOwnedBusiness(
+      db,
+      getParam(req.params.businessId),
+      ownerId,
+      res,
+    );
+    if (!businessId) return;
+
+    const customerId =
+      typeof req.query.customerId === "string" && req.query.customerId.trim()
+        ? req.query.customerId.trim()
+        : undefined;
+    const rawType =
+      typeof req.query.type === "string" ? req.query.type.trim().toUpperCase() : "";
+    const type =
+      rawType === "EARN" || rawType === "REDEEM" || rawType === "ADJUST"
+        ? rawType
+        : undefined;
+
+    const activities = await db.pointTransaction.findMany({
+      where: {
+        businessId,
+        ownerId,
+        ...(customerId ? { customerId } : {}),
+        ...(type ? { type } : {}),
+      },
+      orderBy: { createdAt: "desc" },
+      take: 200,
+      select: {
+        id: true,
+        customerId: true,
+        points: true,
+        type: true,
+        reason: true,
+        createdAt: true,
+        customer: {
+          select: {
+            id: true,
+            firstName: true,
+            lastName: true,
+            email: true,
+          },
+        },
+      },
+    });
+
+    return res.json({ activities });
   });
 
   // --- Customer Points Ledger ---
@@ -304,7 +406,7 @@ export function createLoyaltyRouter(db: typeof prisma = prisma) {
       db.businessNotification.findMany({
         where: { businessId, ownerId },
         orderBy: { createdAt: "desc" },
-        take: 50,
+        take: 200,
       }),
       db.businessNotification.count({
         where: { businessId, ownerId, readAt: null },

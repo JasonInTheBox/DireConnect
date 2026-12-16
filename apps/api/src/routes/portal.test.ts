@@ -33,6 +33,7 @@ const mocks = {
   rewardFindFirst: vi.fn(),
   redemptionFindMany: vi.fn(),
   redemptionAggregate: vi.fn(),
+  redemptionCount: vi.fn(),
   redemptionCreate: vi.fn(),
   redemptionUpdateMany: vi.fn(),
   executeRaw: vi.fn(),
@@ -47,6 +48,7 @@ function createTestApp() {
     },
     rewardRedemption: {
       aggregate: mocks.redemptionAggregate,
+      count: mocks.redemptionCount,
       create: mocks.redemptionCreate,
     },
     businessNotification: {
@@ -327,16 +329,18 @@ describe("customer portal routes", () => {
       id: "r1",
       title: "Free Espresso",
       pointsRequired: 100,
+      expiresAt: null,
+      maxRedemptionsPerCustomer: null,
     });
     mocks.pointTransactionAggregate.mockResolvedValue({ _sum: { points: 150 } });
     mocks.redemptionAggregate.mockResolvedValue({ _sum: { pointsCost: 0 } });
-    mocks.redemptionCreate.mockResolvedValue({
+    mocks.redemptionCreate.mockImplementation(async ({ data }: any) => ({
       id: "red-1",
-      rewardId: "r1",
-      claimCode: "DC-ABCDEF",
-      pointsCost: 100,
+      rewardId: data.rewardId,
+      claimCode: data.claimCode,
+      pointsCost: data.pointsCost,
       createdAt: new Date("2026-06-01T00:00:00.000Z"),
-    });
+    }));
     mocks.notificationCreate.mockResolvedValue({ id: "n2" });
 
     const res = await request(createTestApp()).post(
@@ -344,7 +348,7 @@ describe("customer portal routes", () => {
     );
 
     expect(res.status).toBe(201);
-    expect(res.body.redemption.claimCode).toBe("DC-ABCDEF");
+    expect(res.body.redemption.claimCode).toMatch(/^[23456789A-HJ-NP-Z]{6}$/);
     expect(res.body.availablePoints).toBe(50);
     expect(mocks.notificationCreate).toHaveBeenCalledWith({
       data: expect.objectContaining({
@@ -352,5 +356,79 @@ describe("customer portal routes", () => {
         businessId: "b1",
       }),
     });
+  });
+
+  it("blocks claiming an expired reward or exceeding maxRedemptionsPerCustomer", async () => {
+    mocks.customerUpdateMany.mockResolvedValue({ count: 0 });
+    mocks.customerFindFirst.mockResolvedValue({
+      id: "c1",
+      ownerId: "owner-1",
+      businessId: "b1",
+      firstName: "Alice",
+      lastName: "Chen",
+      email: "alice@example.com",
+    });
+
+    // Expired reward
+    mocks.rewardFindFirst.mockResolvedValueOnce({
+      id: "r-exp",
+      title: "Holiday Special",
+      pointsRequired: 50,
+      expiresAt: new Date("2020-01-01T00:00:00.000Z"),
+      maxRedemptionsPerCustomer: null,
+    });
+    const expiredRes = await request(createTestApp()).post(
+      "/api/portal/enrollments/b1/rewards/r-exp/claim",
+    );
+    expect(expiredRes.status).toBe(400);
+    expect(expiredRes.body.error).toContain("expired");
+
+    // Per-customer claim limit reached
+    mocks.rewardFindFirst.mockResolvedValueOnce({
+      id: "r-lim",
+      title: "Welcome Coffee",
+      pointsRequired: 50,
+      expiresAt: null,
+      maxRedemptionsPerCustomer: 1,
+    });
+    mocks.redemptionCount.mockResolvedValueOnce(1);
+    const limitRes = await request(createTestApp()).post(
+      "/api/portal/enrollments/b1/rewards/r-lim/claim",
+    );
+    expect(limitRes.status).toBe(400);
+    expect(limitRes.body.error).toContain("limit of 1");
+  });
+
+  it("rejects enrollment into an unverified business with 403", async () => {
+    mocks.businessFindUnique.mockResolvedValue({
+      id: "b-pending",
+      ownerId: "owner-1",
+      name: "Unverified Shop",
+      verificationStatus: "PENDING",
+    });
+
+    const res = await request(createTestApp())
+      .post("/api/portal/enrollments/b-pending")
+      .send({ emailOptIn: false });
+
+    expect(res.status).toBe(403);
+    expect(mocks.customerCreate).not.toHaveBeenCalled();
+  });
+
+  it("DELETE /enrollments/:businessId/redemptions/:redemptionId cancels a pending claim", async () => {
+    mocks.customerUpdateMany.mockResolvedValue({ count: 0 });
+    mocks.customerFindFirst.mockResolvedValue({ id: "c1" });
+    mocks.redemptionUpdateMany.mockResolvedValue({ count: 1 });
+
+    const res = await request(createTestApp()).delete(
+      "/api/portal/enrollments/b1/redemptions/red-1",
+    );
+
+    expect(res.status).toBe(204);
+    expect(mocks.redemptionUpdateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "red-1", customerId: "c1", businessId: "b1", status: "PENDING" },
+      }),
+    );
   });
 });

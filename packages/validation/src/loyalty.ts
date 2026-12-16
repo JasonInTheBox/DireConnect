@@ -4,9 +4,24 @@ export const updatePortalSubscriptionSchema = z.object({
   emailOptIn: z.boolean(),
 });
 
+const optionalIsoDateSchema = z
+  .union([z.string().datetime({ offset: true }), z.string().regex(/^\d{4}-\d{2}-\d{2}$/), z.literal("")])
+  .nullable()
+  .optional();
+
 export const createRewardSchema = z.object({
   title: z.string().trim().min(1, "Reward title is required").max(120),
   description: z.string().trim().max(500).optional().or(z.literal("")),
+  exclusions: z.string().trim().max(500).optional().or(z.literal("")),
+  terms: z.string().trim().max(500).optional().or(z.literal("")),
+  expiresAt: optionalIsoDateSchema,
+  maxRedemptionsPerCustomer: z
+    .number()
+    .int("Max claims per customer must be a whole number")
+    .min(1, "Max claims per customer must be at least 1")
+    .max(1_000, "Max claims per customer cannot exceed 1,000")
+    .nullable()
+    .optional(),
   pointsRequired: z
     .number()
     .int("Points required must be a whole number")
@@ -19,6 +34,16 @@ export const updateRewardSchema = z
   .object({
     title: z.string().trim().min(1, "Reward title is required").max(120).optional(),
     description: z.string().trim().max(500).nullable().optional(),
+    exclusions: z.string().trim().max(500).nullable().optional(),
+    terms: z.string().trim().max(500).nullable().optional(),
+    expiresAt: optionalIsoDateSchema,
+    maxRedemptionsPerCustomer: z
+      .number()
+      .int("Max claims per customer must be a whole number")
+      .min(1, "Max claims per customer must be at least 1")
+      .max(1_000, "Max claims per customer cannot exceed 1,000")
+      .nullable()
+      .optional(),
     pointsRequired: z
       .number()
       .int("Points required must be a whole number")

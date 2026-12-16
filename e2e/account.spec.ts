@@ -26,8 +26,11 @@ test.describe("account page", () => {
     await expect(signIn_).toContainText("Email confirmed");
     await expect(signIn_.getByRole("button", { name: "Resend confirmation email" })).toHaveCount(0);
 
-    const nav = page.getByRole("navigation", { name: "Primary" });
-    await expect(nav.getByRole("link", { name: "Account" })).toHaveAttribute("aria-current", "page");
+    const sidebar = page.locator("aside");
+    await expect(sidebar.getByRole("link", { name: "Account" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
   });
 
   test("never sends an empty or mismatched password", async ({ page }) => {

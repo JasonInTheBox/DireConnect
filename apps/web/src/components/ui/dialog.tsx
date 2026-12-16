@@ -49,10 +49,19 @@ export function Dialog({
     if (!open) {
       return;
     }
-    const previous = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
+    // Lock scroll on <html> (not <body>) so `position: sticky` on the left sidebar stays anchored
+    // to the current viewport scroll position instead of jumping to the top of the document.
+    const root = document.documentElement;
+    const scrollbarWidth = window.innerWidth - root.clientWidth;
+    const previousOverflow = root.style.overflow;
+    const previousPaddingRight = root.style.paddingRight;
+    root.style.overflow = "hidden";
+    if (scrollbarWidth > 0) {
+      root.style.paddingRight = `${scrollbarWidth}px`;
+    }
     return () => {
-      document.body.style.overflow = previous;
+      root.style.overflow = previousOverflow;
+      root.style.paddingRight = previousPaddingRight;
     };
   }, [open]);
 

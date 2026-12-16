@@ -17,6 +17,7 @@ import {
 import { PortalHeader } from "@/components/PortalHeader";
 import { ColdStartNotice } from "@/components/ColdStartNotice";
 import { SubscriptionToggle } from "@/components/SubscriptionToggle";
+import { ToastNotice } from "@/components/ToastNotice";
 
 export default function BusinessDetailPage() {
   const router = useRouter();
@@ -209,15 +210,6 @@ export default function BusinessDetailPage() {
           <span>All enrolled businesses</span>
         </Link>
 
-        {feedback && (
-          <div
-            role="status"
-            className="mt-4 rounded-[var(--radius-control)] border border-success/30 bg-success-soft px-4 py-3 text-sm text-success"
-          >
-            {feedback}
-          </div>
-        )}
-
         {error && (
           <div
             role="alert"
@@ -393,7 +385,7 @@ export default function BusinessDetailPage() {
                   </p>
                 ) : (
                   <ul className="mt-4 space-y-4">
-                    {detail.rewards.map((reward) => {
+                    {detail.rewards.slice(0, 5).map((reward) => {
                       const progress = computeRewardProgress(
                         detail.availablePoints,
                         reward.pointsRequired,
@@ -410,6 +402,29 @@ export default function BusinessDetailPage() {
                                 <p className="mt-0.5 text-sm text-muted">
                                   {reward.description}
                                 </p>
+                              )}
+                              {(reward.expiresAt ||
+                                reward.maxRedemptionsPerCustomer ||
+                                reward.exclusions ||
+                                reward.terms) && (
+                                <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted">
+                                  {reward.expiresAt && (
+                                    <span>
+                                      Ends{" "}
+                                      {new Date(reward.expiresAt).toLocaleDateString()}
+                                    </span>
+                                  )}
+                                  {reward.maxRedemptionsPerCustomer && (
+                                    <span>
+                                      Limit {reward.maxRedemptionsPerCustomer} per
+                                      customer
+                                    </span>
+                                  )}
+                                  {reward.exclusions && (
+                                    <span>Exclusions: {reward.exclusions}</span>
+                                  )}
+                                  {reward.terms && <span>Terms: {reward.terms}</span>}
+                                </div>
                               )}
                             </div>
                             <div className="flex items-center gap-2">
@@ -469,6 +484,19 @@ export default function BusinessDetailPage() {
                     })}
                   </ul>
                 )}
+                {detail.rewards.length > 5 && (
+                  <div className="mt-4 flex items-center justify-between border-t border-line pt-4">
+                    <span className="text-xs text-muted">
+                      Showing 5 of {detail.rewards.length} rewards
+                    </span>
+                    <Link
+                      href={`/businesses/${detail.business.id}/rewards`}
+                      className="rounded-[var(--radius-control)] border border-line bg-sunken px-3 py-1.5 text-xs font-medium text-ink transition hover:border-line-strong hover:bg-accent-soft"
+                    >
+                      See all rewards →
+                    </Link>
+                  </div>
+                )}
               </section>
 
               {/* Recent Points Activity */}
@@ -484,35 +512,52 @@ export default function BusinessDetailPage() {
                     action with this business.
                   </p>
                 ) : (
-                  <ul className="mt-4 divide-y divide-line">
-                    {detail.transactions.map((tx) => (
-                      <li
-                        key={tx.id}
-                        className="flex items-start justify-between gap-3 py-3 first:pt-0 last:pb-0"
-                      >
-                        <div className="min-w-0">
-                          <p className="text-sm font-medium text-ink">{tx.reason}</p>
-                          <p className="mt-0.5 text-xs text-muted">
-                            {new Date(tx.createdAt).toLocaleDateString()} ·{" "}
-                            {tx.type.toLowerCase()}
-                          </p>
-                        </div>
-                        <span
-                          className={`shrink-0 font-mono text-sm font-semibold ${
-                            tx.points >= 0 ? "text-success" : "text-danger"
-                          }`}
+                  <>
+                    <ul className="mt-4 divide-y divide-line">
+                      {detail.transactions.slice(0, 5).map((tx) => (
+                        <li
+                          key={tx.id}
+                          className="flex items-start justify-between gap-3 py-3 first:pt-0 last:pb-0"
                         >
-                          {tx.points >= 0 ? `+${formatPoints(tx.points)}` : formatPoints(tx.points)}
+                          <div className="min-w-0">
+                            <p className="text-sm font-medium text-ink">{tx.reason}</p>
+                            <p className="mt-0.5 text-xs text-muted">
+                              {new Date(tx.createdAt).toLocaleDateString()} ·{" "}
+                              {tx.type.toLowerCase()}
+                            </p>
+                          </div>
+                          <span
+                            className={`shrink-0 font-mono text-sm font-semibold ${
+                              tx.points >= 0 ? "text-success" : "text-danger"
+                            }`}
+                          >
+                            {tx.points >= 0 ? `+${formatPoints(tx.points)}` : formatPoints(tx.points)}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                    {detail.transactions.length > 5 && (
+                      <div className="mt-4 flex items-center justify-between border-t border-line pt-4">
+                        <span className="text-xs text-muted">
+                          Latest 5 of {detail.transactions.length}
                         </span>
-                      </li>
-                    ))}
-                  </ul>
+                        <Link
+                          href={`/businesses/${detail.business.id}/activities`}
+                          className="rounded-[var(--radius-control)] border border-line bg-sunken px-3 py-1.5 text-xs font-medium text-ink transition hover:border-line-strong hover:bg-accent-soft"
+                        >
+                          See all activities →
+                        </Link>
+                      </div>
+                    )}
+                  </>
                 )}
               </section>
             </div>
           </div>
         ) : null}
       </main>
+
+      <ToastNotice message={feedback} onDismiss={() => setFeedback(null)} />
     </div>
   );
 }

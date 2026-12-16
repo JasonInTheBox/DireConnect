@@ -208,4 +208,68 @@ describe("business loyalty & notifications routes", () => {
     expect(res.body.redemption.status).toBe("FULFILLED");
     expect(mocks.executeRaw).toHaveBeenCalledTimes(1);
   });
+
+  it("persists reward exclusions, terms, expiresAt, and maxRedemptionsPerCustomer", async () => {
+    mocks.rewardCreate.mockResolvedValue({
+      id: "r2",
+      title: "Summer Cold Brew",
+      exclusions: "Excludes nitro",
+      terms: "In-store only",
+      expiresAt: new Date("2027-08-31T23:59:59.999Z"),
+      maxRedemptionsPerCustomer: 2,
+      pointsRequired: 80,
+      isActive: true,
+    });
+
+    const res = await request(createTestApp())
+      .post("/api/businesses/b1/rewards")
+      .send({
+        title: "Summer Cold Brew",
+        exclusions: "Excludes nitro",
+        terms: "In-store only",
+        expiresAt: "2027-08-31",
+        maxRedemptionsPerCustomer: 2,
+        pointsRequired: 80,
+      });
+
+    expect(res.status).toBe(201);
+    expect(mocks.rewardCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        exclusions: "Excludes nitro",
+        terms: "In-store only",
+        maxRedemptionsPerCustomer: 2,
+      }),
+    });
+  });
+
+  it("GET /activities filters business points activity by customerId and type", async () => {
+    mocks.pointTransactionFindMany.mockResolvedValue([
+      {
+        id: "tx-1",
+        customerId: "c1",
+        points: 25,
+        type: "EARN",
+        reason: "In-store visit",
+        createdAt: new Date("2026-06-01T12:00:00.000Z"),
+        customer: { id: "c1", firstName: "Alice", lastName: "Chen", email: "alice@example.com" },
+      },
+    ]);
+
+    const res = await request(createTestApp()).get(
+      "/api/businesses/b1/activities?customerId=c1&type=earn",
+    );
+
+    expect(res.status).toBe(200);
+    expect(res.body.activities).toHaveLength(1);
+    expect(mocks.pointTransactionFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          businessId: "b1",
+          ownerId: "owner-1",
+          customerId: "c1",
+          type: "EARN",
+        }),
+      }),
+    );
+  });
 });
